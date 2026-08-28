@@ -1,0 +1,13 @@
+{
+  "crons": [
+    { "path": "/api/jobs/nightly-intelligence", "schedule": "0 6 * * *" },
+    { "path": "/api/jobs/intraday-flow", "schedule": "*/15 13-20 * * 1-5" },
+    { "path": "/api/jobs/market-close-rollup", "schedule": "20 20 * * 1-5" },
+    { "path": "/api/jobs/bubble-engine", "schedule": "30 6 * * *" },
+    { "path": "/api/jobs/alignment-refresh", "schedule": "0 7 * * *" },
+    { "path": "/api/jobs/broker-order-poll", "schedule": "* * * * *" },
+    { "path": "/api/jobs/broker-reconcile", "schedule": "*/3 * * * *" },
+    { "path": "/api/cron/mental-edge-refresh", "schedule": "0 2 * * *" },
+    { "path": "/api/cron/mental-edge-patterns", "schedule": "0 3 * * 0" }
+  ]
+}

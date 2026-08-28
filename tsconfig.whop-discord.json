@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/lib/whop-discord/**/*.ts",
+    "src/app/api/webhooks/whop/route.ts",
+    "src/app/api/discord/**/*.ts",
+    "src/app/api/jobs/whop-reconcile/route.ts",
+    "tests/whop-discord.test.ts"
+  ],
+  "exclude": ["node_modules", ".next"]
+}

@@ -1,0 +1,2551 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserTier {
+  FREE
+  BETA
+  PRO
+  ELITE
+  ADMIN
+}
+
+enum UserRole {
+  MEMBER
+  ADMIN
+}
+
+enum Plan {
+  FREE
+  PRO
+  ELITE
+}
+
+enum AccountStatus {
+  INACTIVE
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  CANCELED
+}
+
+enum WhopMembershipStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  COMPLETED
+  CANCELED
+  EXPIRED
+  UNRESOLVED
+  DRAFTED
+  CANCELING
+  UNKNOWN
+}
+
+enum WhopWebhookProcessingStatus {
+  RECEIVED
+  PROCESSED
+  DUPLICATE
+  IGNORED
+  FAILED
+}
+
+enum DiscordRoleActionType {
+  GRANT
+  REVOKE
+  SKIP
+}
+
+enum DiscordRoleActionStatus {
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  email String   @unique
+  name  String?
+  image String?
+  tier  UserTier @default(FREE)
+
+  liveApproved   Boolean   @default(false)
+  liveApprovedAt DateTime?
+  liveApprovedBy String?
+  betaStartedAt  DateTime?
+  sandboxOnly    Boolean   @default(true)
+
+  accountSize              Float  @default(25000)
+  defaultRiskPct           Float  @default(1.0)
+  defaultAccountRiskBudget Float?
+
+  profile               Profile?
+  account               Account?
+  orders                Order[]
+  signals               Signal[]
+  executions            TradeExecution[]
+  journals              TradeJournal[]
+  mentalEdgeScores      MentalEdgeScore[]
+  traderDNA             TraderDNA?
+  webhookTokens         WebhookToken[]
+  notifications         Notification[]
+  brokerAccounts        BrokerAccount[]
+  riskConfig            TraderRiskConfig?
+  betaApplication       BetaApplication?
+  mentalEdgeProfile     MentalEdgeProfile?
+  taxYearProfiles       TaxYearProfile[]
+  taxLots               TaxLot[]
+  taxSnapshots          TaxLiabilitySnapshot[]
+  taxLedger             TaxWalletLedger[]
+  quarterlyPayments     QuarterlyPayment[]
+  taxRecommendations    TaxRecommendation[]
+  financialAccounts     FinancialAccount[]
+  financialTransactions FinancialTransaction[]
+  merchantOverrides     MerchantCategoryOverride[]
+  importBatches         ImportBatch[]
+  spendingSnapshots     SpendingSnapshot[]
+  moneyAssumptions      MoneyAssumptions?
+  discordIdentity       DiscordIdentity?
+  whopMemberships       WhopMembership[]
+  discordConnectStates  DiscordConnectState[]
+
+  @@index([email])
+  @@map("users")
+}
+
+enum TradingStyle {
+  SCALPER
+  DAY_TRADER
+  SWING
+  POSITION
+  OPTIONS_INCOME
+  MIXED
+}
+
+enum MentalEdgeTier {
+  CORE
+  PRO
+  ELITE
+}
+
+enum RuleCategory {
+  RISK
+  SETUP
+  BEHAVIORAL
+  PROCESS
+}
+
+enum RuleSeverity {
+  CRITICAL
+  MAJOR
+  MINOR
+}
+
+enum RuleSource {
+  CUSTOM
+  TEMPLATE
+  AI_SUGGESTED
+}
+
+enum BetaApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVOKED
+}
+
+model BetaApplication {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  traderId    String                @unique
+  status      BetaApplicationStatus @default(PENDING)
+  reviewedAt  DateTime?
+  reviewedBy  String?
+  reviewNotes String?
+
+  tradingExperience String?
+  intendedUseCase   String?
+  acknowledgedRisks Boolean @default(false)
+
+  trader User @relation(fields: [traderId], references: [id], onDelete: Cascade)
+
+  @@map("beta_applications")
+}
+
+model BetaSessionLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  traderId        String
+  sessionDate     String
+  ordersPlaced    Int      @default(0)
+  ordersCancelled Int      @default(0)
+  ordersFilled    Int      @default(0)
+  totalRisk       Float    @default(0)
+  realizedPnl     Float    @default(0)
+  sandboxMode     Boolean  @default(true)
+  limitBreaches   String[]
+
+  @@unique([traderId, sessionDate])
+  @@index([traderId])
+  @@index([sessionDate])
+  @@map("beta_session_logs")
+}
+
+model Profile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  username  String?  @unique
+  avatarUrl String?
+  role      UserRole @default(MEMBER)
+  bio       String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id                   String        @id @default(cuid())
+  userId               String        @unique
+  stripeCustomerId     String?       @unique
+  stripeSubscriptionId String?       @unique
+  plan                 Plan          @default(FREE)
+  status               AccountStatus @default(INACTIVE)
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean       @default(false)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([plan])
+  @@index([status])
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String
+  stripeSessionId String?     @unique
+  type            String
+  status          OrderStatus @default(PENDING)
+  amount          Int
+  currency        String      @default("usd")
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+}
+
+model DiscordIdentity {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  userId          String   @unique
+  discordUserId   String   @unique
+  discordUsername String?
+  source          String   @default("oauth")
+  verifiedAt      DateTime?
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  whopMemberships WhopMembership[]
+
+  @@index([discordUserId])
+  @@map("discord_identities")
+}
+
+model DiscordConnectState {
+  id        String    @id @default(cuid())
+  createdAt DateTime  @default(now())
+  usedAt    DateTime?
+  expiresAt DateTime
+  stateHash String    @unique
+  userId    String
+  returnTo  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("discord_connect_states")
+}
+
+model WhopMembership {
+  id                 String               @id @default(cuid())
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  whopMembershipId   String               @unique
+  whopMemberId       String?
+  whopUserId         String?
+  whopUsername       String?
+  whopUserEmail      String?
+  whopCompanyId      String?
+  whopProductId      String
+  whopProductTitle   String
+  discordRoleName    String
+  discordRoleId      String
+  status             WhopMembershipStatus @default(UNKNOWN)
+  accessActive       Boolean              @default(false)
+  graceUntil         DateTime?
+  cancelAtPeriodEnd  Boolean              @default(false)
+  renewalPeriodEnd   DateTime?
+  lastWebhookEventId String?
+  lastSyncedAt       DateTime?
+  rawPayload         Json?
+  userId             String?
+  discordIdentityId  String?
+
+  user            User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  discordIdentity DiscordIdentity?    @relation(fields: [discordIdentityId], references: [id], onDelete: SetNull)
+  roleActions     DiscordRoleAction[]
+
+  @@index([whopUserId])
+  @@index([whopProductId])
+  @@index([status])
+  @@index([accessActive])
+  @@index([discordIdentityId])
+  @@map("whop_memberships")
+}
+
+model WhopWebhookAudit {
+  id                 String                      @id @default(cuid())
+  createdAt          DateTime                    @default(now())
+  processedAt        DateTime?
+  webhookId          String                      @unique
+  eventType          String
+  whopMembershipId   String?
+  whopProductId      String?
+  signatureTimestamp DateTime?
+  processingStatus   WhopWebhookProcessingStatus @default(RECEIVED)
+  errorMessage       String?
+  payload            Json
+
+  @@index([eventType])
+  @@index([whopMembershipId])
+  @@index([processingStatus])
+  @@index([createdAt])
+  @@map("whop_webhook_audit")
+}
+
+model DiscordRoleAction {
+  id               String                  @id @default(cuid())
+  createdAt        DateTime                @default(now())
+  whopMembershipId String?
+  discordUserId    String?
+  discordRoleId    String
+  action           DiscordRoleActionType
+  status           DiscordRoleActionStatus
+  reason           String?
+  errorMessage     String?
+  whopEventId      String?
+
+  whopMembership WhopMembership? @relation(fields: [whopMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([whopMembershipId])
+  @@index([discordUserId])
+  @@index([whopEventId])
+  @@map("discord_role_actions")
+}
+
+enum AssetClass {
+  OPTIONS
+  EQUITY
+  FUTURES
+}
+
+enum SignalType {
+  CALL
+  PUT
+}
+
+enum SignalGrade {
+  A_PLUS
+  A
+  B_PLUS
+  B
+  C_PLUS
+  C
+}
+
+enum SignalQuality {
+  ELITE
+  STRONG
+  MODERATE
+  WEAK
+  SKIP
+}
+
+enum MarketRegime {
+  TREND_DAY
+  MOMENTUM
+  RANGE_DAY
+  VOL_EXPANSION
+  VOL_COMPRESSION
+}
+
+enum SignalStatus {
+  PENDING
+  OPEN
+  EXECUTED
+  TP1
+  TP2
+  TP3
+  STOPPED
+  EXPIRED
+  CLOSED
+}
+
+enum ExecutionStatus {
+  PENDING_FILL
+  OPEN
+  PARTIAL
+  CLOSED
+  CANCELLED
+}
+
+enum ContractProfile {
+  CONSERVATIVE
+  BALANCED
+  AGGRESSIVE
+}
+
+enum OptionStrategy {
+  DIRECTIONAL_CALL
+  DIRECTIONAL_PUT
+  BULL_CALL_SPREAD
+  BEAR_PUT_SPREAD
+  BULL_PUT_SPREAD
+  BEAR_CALL_SPREAD
+  IRON_CONDOR
+  IRON_BUTTERFLY
+  CALENDAR_SPREAD
+  DIAGONAL_SPREAD
+}
+
+enum SpreadLegType {
+  LONG_CALL
+  SHORT_CALL
+  LONG_PUT
+  SHORT_PUT
+}
+
+enum Broker {
+  TASTYTRADE
+  TRADIER
+  IBKR
+  MANUAL
+}
+
+enum SignalSource {
+  PINE_SCRIPT_V2
+  MANUAL
+  API
+}
+
+enum CycleStage {
+  EARLY_ACCUMULATION
+  EXPANSION
+  LATE_EXPANSION
+  EUPHORIA
+  DISTRIBUTION
+  CONTRACTION
+  CAPITULATION
+  RECOVERY
+}
+
+enum SignalEventType {
+  SIGNAL_CREATED
+  CONTRACTS_GENERATED
+  NOTIFICATION_SENT
+  NOTIFICATION_FAILED
+  SIGNAL_VIEWED
+  TRADE_EXECUTED
+  TP1_HIT
+  TP2_HIT
+  TP3_HIT
+  STOP_HIT
+  TRADE_CLOSED
+  JOURNAL_CREATED
+  AI_DEBRIEF_GENERATED
+  MENTAL_EDGE_SCORED
+  STATUS_CHANGED
+  ALIGNMENT_UPDATED
+  EXPIRED
+  EXECUTION_FAILED
+  RECONCILIATION_CLOSED
+  KILL_SWITCH_ENGAGED
+  KILL_SWITCH_DISENGAGED
+}
+
+model WebhookToken {
+  id        String    @id @default(uuid())
+  createdAt DateTime  @default(now())
+  userId    String
+  token     String    @unique
+  label     String?
+  active    Boolean   @default(true)
+  lastUsed  DateTime?
+  useCount  Int       @default(0)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("webhook_tokens")
+}
+
+model Signal {
+  id                      String                   @id
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  traderId                String
+  ticker                  String
+  assetClass              AssetClass               @default(OPTIONS)
+  signalType              SignalType
+  score                   Int
+  grade                   SignalGrade
+  quality                 SignalQuality
+  regime                  MarketRegime
+  pattern                 String
+  mtfScore                String
+  volumeMultiplier        Float
+  entry                   Float
+  stopLoss                Float
+  tp1                     Float
+  tp2                     Float
+  tp3                     Float
+  status                  SignalStatus             @default(OPEN)
+  statusUpdatedAt         DateTime?
+  technicalScore          Int?
+  flowScore               Int?
+  congressScore           Int?
+  institutionalScore      Int?
+  behavioralScore         Int?
+  alignmentScore          Int?
+  alignmentGrade          SignalGrade?
+  alignmentPayload        Json?
+  cycleStage              CycleStage?
+  bubbleProbability       Int?
+  historicalAnalog        String?
+  analogMatches           Json?
+  suggestedRiskPct        Float?
+  signalStrategy          OptionStrategy?
+  ivRank                  Int?
+  ivPercentile            Int?
+  earningsWithinDays      Int?
+  isEarningsWeek          Boolean?
+  source                  SignalSource             @default(PINE_SCRIPT_V2)
+  webhookPayload          Json?
+  idempotencyKey          String                   @unique
+  trader                  User                     @relation(fields: [traderId], references: [id])
+  contractRecommendations ContractRecommendation[]
+  execution               TradeExecution?
+  journal                 TradeJournal?
+  mentalEdgeScore         MentalEdgeScore?
+  marketIntelligence      MarketIntelligence?
+  marketSnapshot          MarketSnapshot?
+  notifications           Notification[]
+  events                  SignalEvent[]
+  spreadRecommendations   SpreadRecommendation[]
+
+  @@index([traderId])
+  @@index([ticker])
+  @@index([status])
+  @@index([regime])
+  @@index([grade])
+  @@index([createdAt])
+  @@index([idempotencyKey])
+  @@map("signals")
+}
+
+model SignalEvent {
+  id         String          @id @default(uuid())
+  createdAt  DateTime        @default(now())
+  signalId   String
+  eventType  SignalEventType
+  fromStatus SignalStatus?
+  toStatus   SignalStatus?
+  price      Float?
+  notes      String?
+  metadata   Json?
+  signal     Signal          @relation(fields: [signalId], references: [id], onDelete: Cascade)
+
+  @@index([signalId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@map("signal_events")
+}
+
+model ContractRecommendation {
+  id                String           @id @default(uuid())
+  createdAt         DateTime         @default(now())
+  signalId          String
+  profile           ContractProfile
+  strike            Float
+  expiration        String
+  dte               Int
+  delta             Float
+  premium           Float?
+  bid               Float?
+  ask               Float?
+  midpoint          Float?
+  iv                Float?
+  ivRank            Int?
+  riskAmount        Float
+  contracts         Int
+  gamma             Float?
+  theta             Float?
+  vega              Float?
+  breakEven         Float?
+  expectedMove      Float?
+  probabilityProfit Int?
+  signal            Signal           @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  executions        TradeExecution[]
+
+  @@unique([signalId, profile])
+  @@index([signalId])
+  @@map("contract_recommendations")
+}
+
+model SpreadRecommendation {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  signalId String
+  strategy OptionStrategy
+  profile  ContractProfile
+
+  rationale      String
+  ivRankAtSelect Int?
+  regimeAtSelect MarketRegime
+
+  estimatedDebit    Float?
+  estimatedCredit   Float?
+  maxProfit         Float?
+  maxLoss           Float?
+  breakeven1        Float?
+  breakeven2        Float?
+  profitProbability Float?
+
+  legs   SpreadLeg[]
+  signal Signal      @relation(fields: [signalId], references: [id])
+
+  @@index([signalId])
+  @@map("spread_recommendations")
+}
+
+model SpreadLeg {
+  id                     String        @id @default(uuid())
+  spreadRecommendationId String
+  legType                SpreadLegType
+  strike                 Float
+  expiration             String
+  dte                    Int
+  delta                  Float?
+  premium                Float?
+  contracts              Int           @default(1)
+  openAction             String
+
+  spreadRecommendation SpreadRecommendation @relation(fields: [spreadRecommendationId], references: [id], onDelete: Cascade)
+
+  @@index([spreadRecommendationId])
+  @@map("spread_legs")
+}
+
+enum ExecutionMode {
+  PAPER
+  MANUAL
+  BROKER_API
+}
+
+model TradeExecution {
+  id                       String                  @id @default(uuid())
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+  signalId                 String                  @unique
+  contractRecommendationId String?
+  traderId                 String
+  executionMode            ExecutionMode           @default(MANUAL)
+  broker                   Broker
+  brokerOrderId            String?
+  ticker                   String
+  strike                   Float
+  expiration               String
+  signalType               SignalType
+  contracts                Int
+  entryPrice               Float
+  exitPrice                Float?
+  entryTime                DateTime
+  exitTime                 DateTime?
+  pnl                      Float?
+  pnlPct                   Float?
+  exitReason               SignalStatus?
+  status                   ExecutionStatus         @default(OPEN)
+  plannedEntry             Float?
+  slippage                 Float?
+  signal                   Signal                  @relation(fields: [signalId], references: [id])
+  contractRecommendation   ContractRecommendation? @relation(fields: [contractRecommendationId], references: [id])
+  trader                   User                    @relation(fields: [traderId], references: [id])
+  journal                  TradeJournal?
+  taxLot                   TaxLot?
+
+  @@index([traderId])
+  @@index([status])
+  @@index([executionMode])
+  @@index([createdAt])
+  @@map("executions")
+}
+
+model TradeJournal {
+  id                   String          @id @default(uuid())
+  createdAt            DateTime        @default(now())
+  signalId             String          @unique
+  executionId          String?         @unique
+  traderId             String
+  preTradeReadiness    Int?
+  preTradeSleep        Float?
+  preTradeConfidence   Int?
+  preTradeStress       Int?
+  preTradeMood         String?
+  thesis               String?
+  executionNotes       String?
+  exitNotes            String?
+  followedPlan         Boolean?
+  followedSizing       Boolean?
+  followedStopLoss     Boolean?
+  tookTP1              Boolean?
+  tookTP2              Boolean?
+  mistakes             String[]
+  lessons              String?
+  aiDebrief            String?
+  aiDebriefGeneratedAt DateTime?
+  disciplineScore      Int?
+  executionScore       Int?
+  patienceScore        Int?
+  riskScore            Int?
+  signal               Signal          @relation(fields: [signalId], references: [id])
+  execution            TradeExecution? @relation(fields: [executionId], references: [id])
+  trader               User            @relation(fields: [traderId], references: [id])
+
+  @@index([traderId])
+  @@index([createdAt])
+  @@map("journals")
+}
+
+model MentalEdgeScore {
+  id               String        @id @default(uuid())
+  createdAt        DateTime      @default(now())
+  signalId         String        @unique
+  traderId         String
+  disciplineScore  Int
+  executionScore   Int
+  riskScore        Int
+  consistencyScore Int
+  overallScore     Int
+  regime           MarketRegime
+  signalQuality    SignalQuality
+  outcome          SignalStatus
+  pnl              Float?
+  strengths        String[]
+  weaknesses       String[]
+  pattern          String?
+  signal           Signal        @relation(fields: [signalId], references: [id])
+  trader           User          @relation(fields: [traderId], references: [id])
+
+  @@index([traderId])
+  @@index([createdAt])
+  @@map("mental_edge_scores")
+}
+
+model TraderDNA {
+  traderId                   String        @id
+  updatedAt                  DateTime      @updatedAt
+  tradeCount                 Int           @default(0)
+  winRateByRegime            Json
+  avgPnlByRegime             Json
+  winRateByQuality           Json
+  avgPnlByQuality            Json
+  topTickers                 Json
+  bestRegime                 MarketRegime?
+  bestSignalType             SignalType?
+  bestScoreRange             String?
+  bestTimeOfDay              String?
+  avgDisciplineScore         Int           @default(0)
+  avgExecutionScore          Int           @default(0)
+  avgRiskScore               Int           @default(0)
+  avgConsistencyScore        Int           @default(0)
+  behavioralPatterns         String[]
+  personalRiskRecommendation Float?
+  personalDtePreference      Int?
+  personalDeltaPreference    Float?
+  dominantTiltType           TiltType?
+  optimalSessionStart        String?
+  optimalSessionEnd          String?
+  avgWinConfidence           Decimal?
+  avgLossConfidence          Decimal?
+  bestDayOfWeek              String?
+  worstDayOfWeek             String?
+  patternSummary             Json?
+  generatedAt                DateTime?
+  tradeCountAtGeneration     Int?
+  trader                     User          @relation(fields: [traderId], references: [id])
+
+  @@map("trader_dna")
+}
+
+model MarketIntelligence {
+  id                   String      @id @default(uuid())
+  signalId             String      @unique
+  ticker               String
+  capturedAt           DateTime    @default(now())
+  unusualCallsDetected Boolean?
+  unusualPutsDetected  Boolean?
+  darkPoolPrintSize    Float?
+  callPutRatio         Float?
+  gammaExposure        Float?
+  hedgeFundSentiment   String?
+  insiderActivity      String?
+  congressionalBias    String?
+  pensionFlowBias      String?
+  flowScore            Int
+  congressScore        Int
+  institutionalScore   Int
+  cycleStage           CycleStage?
+  bubbleProbability    Int?
+  historicalAnalog     String?
+  analogMatches        Json?
+  sectorRotation       Json?
+  signal               Signal      @relation(fields: [signalId], references: [id])
+
+  @@index([ticker])
+  @@map("market_intelligence")
+}
+
+model MarketSnapshot {
+  id              String   @id @default(uuid())
+  signalId        String   @unique
+  createdAt       DateTime @default(now())
+  spyPrice        Float?
+  qqqPrice        Float?
+  iwmPrice        Float?
+  vix             Float?
+  dxy             Float?
+  tenYear         Float?
+  oil             Float?
+  breadth         Float?
+  putCallRatioSpx Float?
+  signal          Signal   @relation(fields: [signalId], references: [id], onDelete: Cascade)
+
+  @@map("market_snapshots")
+}
+
+enum NotificationChannel {
+  PUSH
+  EMAIL
+  SMS
+  IN_APP
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+}
+
+model Notification {
+  id          String              @id @default(uuid())
+  createdAt   DateTime            @default(now())
+  signalId    String
+  traderId    String
+  channel     NotificationChannel
+  status      NotificationStatus  @default(QUEUED)
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  failedAt    DateTime?
+  errorReason String?
+  signal      Signal              @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  trader      User                @relation(fields: [traderId], references: [id])
+
+  @@index([signalId])
+  @@index([traderId])
+  @@index([status])
+  @@map("notifications")
+}
+
+model HistoricalAnalog {
+  id               String        @id @default(uuid())
+  createdAt        DateTime      @default(now())
+  name             String        @unique
+  startDate        DateTime
+  endDate          DateTime
+  assetClass       String
+  features         Json
+  description      String?
+  cycleStage       CycleStage?
+  forwardReturn1m  Float?
+  forwardReturn3m  Float?
+  forwardReturn12m Float?
+  analogMatches    AnalogMatch[]
+
+  @@map("historical_analogs")
+}
+
+model SignalSequence {
+  id      String @id
+  current Int    @default(0)
+
+  @@map("signal_sequences")
+}
+
+model WebhookLog {
+  id             String   @id @default(uuid())
+  receivedAt     DateTime @default(now())
+  idempotencyKey String   @unique
+  ticker         String
+  signalType     String
+  entry          Float
+  score          Int
+  accepted       Boolean
+  rejectedReason String?
+  signalId       String?
+
+  @@index([idempotencyKey])
+  @@index([receivedAt])
+  @@map("webhook_log")
+}
+
+enum TradeDirection {
+  BUY
+  SELL
+}
+
+enum Sentiment {
+  BULLISH
+  BEARISH
+  NEUTRAL
+}
+
+enum Chamber {
+  HOUSE
+  SENATE
+}
+
+enum InsiderRole {
+  CEO
+  CFO
+  COO
+  DIRECTOR
+  OFFICER_OTHER
+  TEN_PCT_OWNER
+}
+
+enum OptionsFlowType {
+  SWEEP
+  BLOCK
+  SPLIT
+}
+
+enum SectorDirection {
+  IN
+  OUT
+}
+
+enum DataSource {
+  QUIVER_QUANT
+  CAPITOL_TRADES
+  SEC_EDGAR
+  WHALE_WISDOM
+  UNUSUAL_WHALES
+  ORATS
+  TRADIER
+  POLYGON
+  MANUAL
+}
+
+enum ConfidenceLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model CongressionalTrade {
+  id                String         @id @default(uuid())
+  createdAt         DateTime       @default(now())
+  ticker            String
+  representative    String
+  chamber           Chamber
+  party             String?
+  direction         TradeDirection
+  amountRangeLow    Float?
+  amountRangeHigh   Float?
+  transactionDate   DateTime
+  disclosureDate    DateTime
+  disclosureLagDays Int?
+  sourceUrl         String?
+  dataSource        DataSource     @default(QUIVER_QUANT)
+
+  @@index([ticker])
+  @@index([transactionDate])
+  @@index([representative])
+  @@map("congressional_trades")
+}
+
+model InsiderActivity {
+  id              String         @id @default(uuid())
+  createdAt       DateTime       @default(now())
+  ticker          String
+  insiderName     String
+  role            InsiderRole
+  direction       TradeDirection
+  shares          Int
+  pricePerShare   Float?
+  totalValue      Float?
+  transactionDate DateTime
+  filingDate      DateTime
+  isPlanTrade     Boolean?
+  sourceUrl       String?
+  dataSource      DataSource     @default(SEC_EDGAR)
+
+  @@index([ticker])
+  @@index([transactionDate])
+  @@map("insider_activity")
+}
+
+model InstitutionalHolding {
+  id               String     @id @default(uuid())
+  createdAt        DateTime   @default(now())
+  ticker           String
+  institutionName  String
+  sharesHeld       BigInt
+  sharesChange     BigInt?
+  pctChange        Float?
+  marketValue      Float?
+  quarterEndDate   DateTime
+  filingDate       DateTime
+  isNewPosition    Boolean    @default(false)
+  isClosedPosition Boolean    @default(false)
+  sourceUrl        String?
+  dataSource       DataSource @default(SEC_EDGAR)
+
+  @@index([ticker])
+  @@index([quarterEndDate])
+  @@index([institutionName])
+  @@map("institutional_holdings")
+}
+
+model PensionFlow {
+  id             String     @id @default(uuid())
+  createdAt      DateTime   @default(now())
+  ticker         String
+  fundName       String
+  sharesHeld     BigInt
+  sharesChange   BigInt?
+  marketValue    Float?
+  quarterEndDate DateTime
+  filingDate     DateTime
+  sourceUrl      String?
+  dataSource     DataSource @default(SEC_EDGAR)
+
+  @@index([ticker])
+  @@index([quarterEndDate])
+  @@map("pension_flows")
+}
+
+model OptionsFlowEvent {
+  id            String          @id @default(uuid())
+  detectedAt    DateTime        @default(now())
+  ticker        String
+  type          OptionsFlowType
+  optionType    SignalType
+  strike        Float
+  expiration    String
+  dte           Int
+  premium       Float
+  contractCount Int
+  impliedVol    Float?
+  atAsk         Boolean?
+  sentiment     Sentiment?
+  sourceUrl     String?
+  dataSource    DataSource      @default(UNUSUAL_WHALES)
+
+  @@index([ticker])
+  @@index([detectedAt])
+  @@index([type])
+  @@map("options_flow_events")
+}
+
+model DarkPoolPrint {
+  id               String     @id @default(uuid())
+  detectedAt       DateTime   @default(now())
+  ticker           String
+  price            Float
+  shares           Int
+  totalValue       Float
+  pctOfDailyVolume Float?
+  sourceUrl        String?
+  dataSource       DataSource @default(UNUSUAL_WHALES)
+
+  @@index([ticker])
+  @@index([detectedAt])
+  @@map("dark_pool_prints")
+}
+
+model SectorRotationSnapshot {
+  id                  String          @id @default(uuid())
+  capturedAt          DateTime        @default(now())
+  sector              String
+  direction           SectorDirection
+  strength            Int
+  relativeStrength5d  Float?
+  relativeStrength20d Float?
+  fundFlow5dEstimate  Float?
+  dataSource          DataSource      @default(POLYGON)
+
+  @@index([sector])
+  @@index([capturedAt])
+  @@map("sector_rotation_snapshots")
+}
+
+model MarketMoverSnapshot {
+  id                              String           @id @default(uuid())
+  ticker                          String
+  date                            DateTime
+  computedAt                      DateTime         @default(now())
+  congressionalBias30d            Sentiment?
+  congressionalBuyCount30d        Int              @default(0)
+  congressionalSellCount30d       Int              @default(0)
+  insiderBias30d                  Sentiment?
+  insiderBuyCount30d              Int              @default(0)
+  insiderSellCount30d             Int              @default(0)
+  insiderNetValue30d              Float?
+  institutionalBias90d            Sentiment?
+  institutionalNewPositions90d    Int              @default(0)
+  institutionalClosedPositions90d Int              @default(0)
+  institutionalNetSharesChange90d BigInt?
+  pensionBias90d                  Sentiment?
+  unusualCallVolume5d             Int              @default(0)
+  unusualPutVolume5d              Int              @default(0)
+  callPutRatio5d                  Float?
+  netPremiumFlow5d                Float?
+  darkPoolPrintCount5d            Int              @default(0)
+  darkPoolNetValue5d              Float?
+  largestPrintPct5d               Float?
+  flowScore                       Int?
+  congressScore                   Int?
+  institutionalScore              Int?
+  flowConfidence                  ConfidenceLevel?
+  congressConfidence              ConfidenceLevel?
+  institutionalConfidence         ConfidenceLevel?
+  overallConfidence               ConfidenceLevel?
+
+  @@unique([ticker, date])
+  @@index([ticker])
+  @@index([date])
+  @@map("market_mover_snapshots")
+}
+
+model BubbleSnapshot {
+  id                   String        @id @default(uuid())
+  date                 DateTime      @unique
+  computedAt           DateTime      @default(now())
+  bubbleProbability    Int
+  valuationScore       Int
+  technicalScore       Int
+  sentimentScore       Int
+  momentumScore        Int
+  macroScore           Int
+  fundingScore         Int
+  cycleStage           CycleStage
+  cycleStageConfidence Int
+  topAnalogName        String?
+  topAnalogSimilarity  Int?
+  riskMultiplier       Float
+  suggestedRiskPct     Float
+  baselineRiskPct      Float         @default(1.0)
+  aiNarrative          String?
+  analogMatches        AnalogMatch[]
+  cycleEvents          CycleEvent[]
+
+  @@index([date])
+  @@map("bubble_snapshots")
+}
+
+model AnalogMatch {
+  id                 String           @id @default(uuid())
+  snapshotId         String
+  historicalAnalogId String
+  similarity         Int
+  valuationSim       Int?
+  technicalSim       Int?
+  sentimentSim       Int?
+  momentumSim        Int?
+  macroSim           Int?
+  matchingFactors    Json?
+  divergingFactors   Json?
+  analogCycleStage   CycleStage?
+  forwardReturn1m    Float?
+  forwardReturn3m    Float?
+  forwardReturn12m   Float?
+  snapshot           BubbleSnapshot   @relation(fields: [snapshotId], references: [id])
+  historicalAnalog   HistoricalAnalog @relation(fields: [historicalAnalogId], references: [id])
+
+  @@unique([snapshotId, historicalAnalogId])
+  @@index([snapshotId])
+  @@map("analog_matches")
+}
+
+enum CycleEventType {
+  STAGE_CHANGE
+  BUBBLE_THRESHOLD
+  ANALOG_MATCH_NEW
+  RISK_ADJUSTMENT_CHANGE
+  DIVERGENCE_ALERT
+}
+
+model CycleEvent {
+  id         String         @id @default(uuid())
+  snapshotId String
+  occurredAt DateTime       @default(now())
+  eventType  CycleEventType
+  fromValue  String?
+  toValue    String?
+  note       String?
+  snapshot   BubbleSnapshot @relation(fields: [snapshotId], references: [id])
+
+  @@index([snapshotId])
+  @@index([occurredAt])
+  @@index([eventType])
+  @@map("cycle_events")
+}
+
+enum BrokerName {
+  TASTYTRADE
+  TRADIER
+  IBKR
+  PAPER
+}
+
+enum BrokerAccountStatus {
+  CONNECTED
+  DISCONNECTED
+  TOKEN_EXPIRED
+  AUTH_ERROR
+  ERROR
+}
+
+enum BrokerOrderStatus {
+  RECEIVED
+  ROUTED
+  IN_FLIGHT
+  CONTINGENT
+  LIVE
+  FILLED
+  CANCELLED
+  CANCEL_REQUESTED
+  REPLACE_REQUESTED
+  REJECTED
+  EXPIRED
+  REMOVED
+  PARTIALLY_REMOVED
+}
+
+enum OrderType {
+  LIMIT
+  MARKET
+  STOP
+  STOP_LIMIT
+}
+
+enum TimeInForce {
+  DAY
+  GTC
+  GTD
+  IOC
+  FOK
+}
+
+model BrokerAccount {
+  id                  String                  @id @default(uuid())
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  traderId            String
+  broker              BrokerName
+  status              BrokerAccountStatus     @default(CONNECTED)
+  brokerAccountNumber String
+  brokerAccountName   String?
+  brokerUserId        String?
+  brokerEmail         String?
+  isMargined          Boolean                 @default(true)
+  isIra               Boolean                 @default(false)
+  isPrimary           Boolean                 @default(false)
+  lastConnectedAt     DateTime?
+  lastErrorAt         DateTime?
+  lastErrorMsg        String?
+  trader              User                    @relation(fields: [traderId], references: [id])
+  credential          BrokerCredential?
+  snapshots           BrokerAccountSnapshot[]
+  orders              BrokerOrder[]
+
+  @@unique([traderId, brokerAccountNumber])
+  @@index([traderId])
+  @@index([broker])
+  @@index([status])
+  @@map("broker_accounts")
+}
+
+model BrokerCredential {
+  id                     String        @id @default(uuid())
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  brokerAccountId        String        @unique
+  encryptedSessionToken  String
+  encryptedRememberToken String?
+  sessionTokenExpiresAt  DateTime?
+  rememberTokenExpiresAt DateTime?
+  brokerAccount          BrokerAccount @relation(fields: [brokerAccountId], references: [id], onDelete: Cascade)
+
+  @@map("broker_credentials")
+}
+
+model BrokerAccountSnapshot {
+  id                    String        @id @default(uuid())
+  capturedAt            DateTime      @default(now())
+  brokerAccountId       String
+  traderId              String
+  netLiquidatingValue   Float?
+  totalCash             Float?
+  totalEquity           Float?
+  derivativeBuyingPower Float?
+  cashBuyingPower       Float?
+  dayTradingBuyingPower Float?
+  maintenanceExcess     Float?
+  realizedDayGain       Float?
+  unrealizedDayGain     Float?
+  unrealizedGain        Float?
+  netDelta              Float?
+  netGamma              Float?
+  netTheta              Float?
+  netVega               Float?
+  openPositionCount     Int           @default(0)
+  brokerAccount         BrokerAccount @relation(fields: [brokerAccountId], references: [id])
+
+  @@index([brokerAccountId])
+  @@index([traderId])
+  @@index([capturedAt])
+  @@map("broker_account_snapshots")
+}
+
+model BrokerOrder {
+  id                    String            @id @default(uuid())
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  brokerAccountId       String
+  signalId              String?
+  executionId           String?
+  brokerOrderId         String
+  brokerLegIds          String[]
+  ticker                String
+  orderType             OrderType
+  timeInForce           TimeInForce       @default(DAY)
+  status                BrokerOrderStatus @default(RECEIVED)
+  submittedAt           DateTime?
+  filledAt              DateTime?
+  filledPrice           Float?
+  filledQty             Int?
+  remainingQty          Int?
+  brokerResponsePayload Json?
+  brokerAccount         BrokerAccount     @relation(fields: [brokerAccountId], references: [id])
+
+  @@index([brokerAccountId])
+  @@index([status])
+  @@index([brokerOrderId])
+  @@index([signalId])
+  @@map("broker_orders")
+}
+
+model KillSwitch {
+  id        String    @id @default("global")
+  engaged   Boolean   @default(false)
+  engagedAt DateTime?
+  engagedBy String?
+  reason    String?
+  updatedAt DateTime  @updatedAt
+
+  history KillSwitchEvent[]
+
+  @@map("kill_switch")
+}
+
+model KillSwitchEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  engaged     Boolean
+  triggeredBy String?
+  reason      String?
+  source      String  @default("admin_ui")
+
+  killSwitchId String     @default("global")
+  killSwitch   KillSwitch @relation(fields: [killSwitchId], references: [id])
+
+  @@index([createdAt])
+  @@map("kill_switch_events")
+}
+
+model ReconciliationLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  brokerAccountId String?
+  accountsChecked Int      @default(0)
+  ghostsFound     Int      @default(0)
+  ghostsRepaired  Int      @default(0)
+  phantomsFound   Int      @default(0)
+  driftFound      Int      @default(0)
+  driftRepaired   Int      @default(0)
+  errors          String[]
+  durationMs      Int      @default(0)
+
+  @@index([createdAt])
+  @@index([brokerAccountId])
+  @@map("reconciliation_logs")
+}
+
+model BrokerApiLog {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  brokerAccountId String?
+  broker          String
+  endpoint        String
+  method          String
+  requestBody     Json?
+  responseBody    Json?
+  httpStatus      Int?
+  latencyMs       Int
+  success         Boolean
+  errorMessage    String?
+  orderId         String?
+  signalId        String?
+
+  @@index([brokerAccountId])
+  @@index([createdAt])
+  @@index([success])
+  @@index([orderId])
+  @@map("broker_api_logs")
+}
+
+model TraderRiskConfig {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  traderId String @unique
+
+  maxDailyLossUsd  Float   @default(500)
+  maxOpenPositions Int     @default(10)
+  minBuyingPower   Float   @default(500)
+  blockDuplicates  Boolean @default(true)
+
+  defaultRiskPct Float @default(1.0)
+  maxRiskPct     Float @default(2.0)
+
+  requireLiveConfirm Boolean @default(true)
+  confirmAboveUsd    Float   @default(200)
+
+  alertOnFill      Boolean @default(true)
+  alertOnDailyLoss Float   @default(0.5)
+
+  trader User @relation(fields: [traderId], references: [id], onDelete: Cascade)
+
+  @@map("trader_risk_configs")
+}
+
+model MentalEdgeProfile {
+  id                  String         @id @default(uuid())
+  userId              String         @unique
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  onboardingCompleted Boolean        @default(false)
+  tradingStyle        TradingStyle   @default(MIXED)
+  mentalEdgeTier      MentalEdgeTier @default(CORE)
+  biosyncConnected    Boolean        @default(false)
+  biosyncSource       String         @default("NONE")
+  totalScoredTrades   Int            @default(0)
+
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rules       TraderRule[]
+  checklists  PreTradeChecklist[]
+  sessions    MeTradingSession[]
+  checkins    DailyCheckin[]
+  trades      MentalEdgeTrade[]
+  reflections EveningReflection[]
+  scores      MentalEdgeScoreSnapshot[]
+  alerts      BehavioralAlert[]
+  coachMemory CoachMemory[]
+  risks       PredictiveRisk[]
+  reviews     WeeklyReview[]
+
+  @@map("mental_edge_profiles")
+}
+
+model TraderRule {
+  id            String       @id @default(uuid())
+  profileId     String
+  category      RuleCategory
+  ruleType      String
+  displayName   String
+  value         Json
+  unit          String
+  severity      RuleSeverity
+  active        Boolean      @default(true)
+  activeSince   DateTime     @default(now())
+  deactivatedAt DateTime?
+  source        RuleSource   @default(CUSTOM)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  profile   MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  revisions RuleRevision[]
+
+  @@index([profileId])
+  @@index([ruleType])
+  @@index([active])
+  @@map("trader_rules")
+}
+
+model RuleRevision {
+  id            String   @id @default(uuid())
+  ruleId        String
+  profileId     String
+  previousValue Json
+  newValue      Json
+  reason        String?
+  revisedAt     DateTime @default(now())
+
+  rule TraderRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId])
+  @@index([profileId])
+  @@map("rule_revisions")
+}
+
+model PreTradeChecklist {
+  id        String   @id @default(uuid())
+  profileId String
+  name      String
+  items     Json
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@index([active])
+  @@map("pre_trade_checklists")
+}
+
+model MeTradingSession {
+  id                  String    @id @default(uuid())
+  profileId           String
+  date                DateTime
+  sessionStart        DateTime  @default(now())
+  sessionEnd          DateTime?
+  tradesTaken         Int       @default(0)
+  totalPnl            Float     @default(0)
+  dailyLossLimitHit   Boolean   @default(false)
+  maxDrawdownIntraday Float     @default(0)
+  readinessCheckinId  String?
+  marketEnvironment   Json?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  profile     MentalEdgeProfile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  trades      MentalEdgeTrade[]
+  reflections EveningReflection[]
+
+  @@unique([profileId, date])
+  @@index([profileId])
+  @@index([date])
+  @@map("me_trading_sessions")
+}
+
+model DailyCheckin {
+  id               String   @id @default(uuid())
+  profileId        String
+  date             DateTime
+  completedAt      DateTime @default(now())
+  sleepRating      Int
+  energyRating     Int
+  stressRating     Int
+  focusRating      Int
+  confidenceRating Int
+  emotionalState   String
+  notes            String?
+  readinessScore   Float
+  riskLevel        String
+  bioData          Json?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, date])
+  @@index([profileId])
+  @@index([date])
+  @@map("daily_checkins")
+}
+
+model MentalEdgeTrade {
+  id                     String    @id @default(uuid())
+  profileId              String
+  sessionId              String?
+  executionId            String?   @unique
+  signalId               String?
+  openedAt               DateTime  @default(now())
+  closedAt               DateTime?
+  instrument             String
+  assetClass             String    @default("OPTIONS")
+  direction              String
+  entryPrice             Float
+  exitPrice              Float?
+  positionSize           Float
+  positionValue          Float     @default(0)
+  riskAmount             Float     @default(0)
+  riskPercent            Float     @default(0)
+  accountBalanceAtEntry  Float     @default(25000)
+  stopLossPrice          Float?
+  takeProfitPrice        Float?
+  plannedRiskReward      Float?
+  actualRiskReward       Float?
+  pnl                    Float?
+  pnlPercent             Float?
+  outcome                String    @default("OPEN")
+  checklistCompleted     Boolean   @default(false)
+  checklistItemsChecked  Int       @default(0)
+  checklistItemsTotal    Int       @default(0)
+  tradePlanDocumented    Boolean   @default(false)
+  tradePlanText          String?
+  confidenceRating       Int?
+  setupGrade             Int?
+  confluenceCount        Int?
+  confluences            Json?
+  marketContextGrade     Int?
+  riskRewardGrade        Int?
+  emotionalStateAtEntry  String?
+  journalCompleted       Boolean   @default(false)
+  journalCompletedAt     DateTime?
+  journalText            String?
+  postTradeReflection    Json?
+  ruleViolations         Json?
+  violationCountCritical Int       @default(0)
+  violationCountMajor    Int       @default(0)
+  violationCountMinor    Int       @default(0)
+  decisionQualityScore   Float?
+  executionQualityScore  Float?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  session MeTradingSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([profileId])
+  @@index([sessionId])
+  @@index([executionId])
+  @@index([openedAt])
+  @@map("mental_edge_trades")
+}
+
+model EveningReflection {
+  id                String   @id @default(uuid())
+  profileId         String
+  sessionId         String?
+  date              DateTime
+  completedAt       DateTime @default(now())
+  followedProcess   Boolean
+  emotionalTriggers String?
+  improvementFocus  String?
+  bestDecision      String?
+  worstDecision     String?
+  overallGrade      Int?
+  notes             String?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  session MeTradingSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([profileId])
+  @@index([date])
+  @@map("evening_reflections")
+}
+
+model MentalEdgeScoreSnapshot {
+  id                         String   @id @default(uuid())
+  profileId                  String
+  tradeId                    String?
+  computedAt                 DateTime @default(now())
+  windowSize                 Int      @default(20)
+  disciplineScore            Float
+  processScore               Float
+  patienceScore              Float
+  consistencyScore           Float
+  behavioralHealthScore      Float
+  decisionQualityScore       Float
+  confidenceCalibrationScore Float?
+  readinessScore             Float?
+  mentalEdgeScore            Float
+  details                    Json?
+  scoreWeights               Json?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@index([computedAt])
+  @@map("mental_edge_score_snapshots")
+}
+
+model BehavioralAlert {
+  id             String    @id @default(uuid())
+  profileId      String
+  detectedAt     DateTime  @default(now())
+  alertType      String
+  severity       String
+  evidence       Json?
+  message        String
+  recommendation String?
+  relatedTrades  Json?
+  acknowledged   Boolean   @default(false)
+  acknowledgedAt DateTime?
+  dismissed      Boolean   @default(false)
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@index([detectedAt])
+  @@index([acknowledged])
+  @@map("behavioral_alerts")
+}
+
+model CoachMemory {
+  id        String   @id @default(uuid())
+  profileId String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  type      String
+  status    String   @default("ACTIVE")
+  title     String
+  summary   String
+  evidence  Json?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@index([status])
+  @@map("coach_memories")
+}
+
+model PredictiveRisk {
+  id             String   @id @default(uuid())
+  profileId      String
+  date           DateTime
+  computedAt     DateTime @default(now())
+  riskLevel      String
+  score          Float
+  drivers        Json?
+  recommendation String?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, date])
+  @@index([profileId])
+  @@index([date])
+  @@map("predictive_risks")
+}
+
+model WeeklyReview {
+  id                 String   @id @default(uuid())
+  profileId          String
+  weekStart          DateTime
+  weekEnd            DateTime
+  generatedAt        DateTime @default(now())
+  tradesTaken        Int      @default(0)
+  totalPnl           Float    @default(0)
+  avgDisciplineScore Float?
+  avgProcessScore    Float?
+  avgDecisionQuality Float?
+  scoreDeltas        Json?
+  violationsSummary  Json?
+  alertsFired        Int      @default(0)
+  patternsDetected   Json?
+  focusArea          String?
+  coachSummary       String?
+  streakData         Json?
+
+  profile MentalEdgeProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, weekStart])
+  @@index([profileId])
+  @@index([weekStart])
+  @@map("weekly_reviews")
+}
+
+enum CheckInType {
+  PRE_TRADE
+  POST_TRADE
+  SESSION_START
+  SESSION_END
+}
+
+enum EmotionalState {
+  SHARP
+  CALM
+  NERVOUS
+  EXCITED
+  FRUSTRATED
+  FATIGUED
+  OVERCONFIDENT
+}
+
+enum TiltType {
+  REVENGE
+  SIZE_CREEP
+  FOMO
+  EARLY_EXIT
+  PARALYSIS
+  OVERTRADING
+}
+
+enum TiltSeverity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+enum MentalEdgeRiskLevel {
+  GREEN
+  YELLOW
+  RED
+}
+
+enum CoachMode {
+  PRE_TRADE
+  POST_TRADE
+  SESSION_REVIEW
+}
+
+enum BioSyncProvider {
+  WHOOP
+  GARMIN
+  APPLE_HEALTH
+  OURA
+}
+
+enum BlueprintStatus {
+  PENDING
+  GENERATING
+  COMPLETE
+  UPDATING
+}
+
+model BehavioralCheckIn {
+  id               String         @id @default(cuid())
+  userId           String
+  type             CheckInType
+  sessionId        String?
+  emotionalState   EmotionalState
+  confidenceRating Int
+  energyLevel      Int
+  focusLevel       Int
+  planConfirmed    Boolean?
+  signalId         String?
+  followedPlan     Boolean?
+  executionRating  Int?
+  emotionImpacted  Boolean?
+  notes            String?
+  tradeExecutionId String?
+  actualOutcome    String?
+  pnl              Decimal?
+  createdAt        DateTime       @default(now())
+
+  @@index([userId, type])
+  @@index([userId, createdAt])
+  @@index([signalId])
+  @@map("behavioral_checkins")
+}
+
+model TiltEvent {
+  id               String       @id @default(cuid())
+  userId           String
+  type             TiltType
+  severity         TiltSeverity
+  sessionId        String?
+  evidenceTradeIds Json
+  description      String
+  acknowledgedAt   DateTime?
+  resolvedAt       DateTime?
+  createdAt        DateTime     @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, type])
+  @@map("tilt_events")
+}
+
+model CoachSession {
+  id                      String    @id @default(cuid())
+  userId                  String
+  mode                    CoachMode
+  sessionId               String?
+  contextSnapshot         Json
+  modelId                 String
+  promptVersion           String
+  response                Json
+  isDeterministicFallback Boolean   @default(false)
+  signalId                String?
+  tradeExecutionId        String?
+  inputFingerprint        String
+  expiresAt               DateTime
+  createdAt               DateTime  @default(now())
+
+  @@index([userId, mode])
+  @@index([userId, createdAt])
+  @@index([inputFingerprint])
+  @@map("coach_sessions")
+}
+
+model TradeJournalEntry {
+  id               String   @id @default(cuid())
+  userId           String
+  sessionId        String?
+  tradeExecutionId String?  @unique
+  signalId         String?
+  ticker           String
+  strategy         String?
+  entryPrice       Decimal?
+  exitPrice        Decimal?
+  pnl              Decimal?
+  result           String?
+  preTradeState    Json?
+  postTradeState   Json?
+  followedPlan     Boolean?
+  executionRating  Int?
+  notes            String?
+  lessons          String?
+  tags             Json?
+  coachAnnotation  String?
+  tradeDate        DateTime
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId, tradeDate])
+  @@index([ticker])
+  @@map("trade_journal_entries")
+}
+
+model ConfidenceCalibrationPoint {
+  id               String   @id @default(cuid())
+  userId           String
+  tradeExecutionId String   @unique
+  ticker           String
+  statedConfidence Int
+  actualOutcome    String
+  pnl              Decimal
+  returnPct        Decimal
+  calibrationDelta Decimal
+  tradeDate        DateTime
+  createdAt        DateTime @default(now())
+
+  @@index([userId, tradeDate])
+  @@map("confidence_calibration_points")
+}
+
+model BioSyncDevice {
+  id             String             @id @default(cuid())
+  userId         String             @unique
+  provider       BioSyncProvider
+  externalUserId String?
+  accessToken    String
+  refreshToken   String?
+  tokenExpiresAt DateTime?
+  isActive       Boolean            @default(true)
+  lastSyncedAt   DateTime?
+  readings       BiometricReading[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([userId])
+  @@map("biosync_devices")
+}
+
+model BiometricReading {
+  id             String   @id @default(cuid())
+  deviceId       String
+  userId         String
+  readingDate    DateTime
+  hrv            Decimal?
+  restingHR      Decimal?
+  sleepScore     Int?
+  recoveryScore  Int?
+  strainScore    Decimal?
+  riskAdjustment Int?
+  readingQuality String?
+  createdAt      DateTime @default(now())
+
+  device BioSyncDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readingDate])
+  @@index([deviceId])
+  @@map("biometric_readings")
+}
+
+model PerformanceBlueprint {
+  id                     String          @id @default(cuid())
+  userId                 String          @unique
+  status                 BlueprintStatus @default(PENDING)
+  executiveSummary       String?
+  strengths              Json?
+  improvementAreas       Json?
+  recommendedRituals     Json?
+  positionSizingGuide    Json?
+  optimalTradingWindow   Json?
+  rulesPersonalized      Json?
+  tradeCountAtGeneration Int?
+  generatedAt            DateTime?
+  nextRefreshAt          DateTime?
+  version                Int             @default(1)
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  @@index([userId])
+  @@map("performance_blueprints")
+}
+
+model MentalEdgeReplay {
+  id               String   @id @default(cuid())
+  userId           String
+  sessionDate      DateTime @db.Date
+  timeline         Json
+  sessionSummary   Json
+  coachAnnotations Json
+  keyMoments       Json
+  buildStatus      String   @default("COMPLETE")
+  builtAt          DateTime @default(now())
+
+  @@unique([userId, sessionDate])
+  @@index([userId, sessionDate])
+  @@map("mental_edge_replays")
+}
+
+model MentalEdgeAlert {
+  id               String   @id @default(cuid())
+  userId           String
+  alertType        String
+  severity         String
+  title            String
+  message          String
+  isRead           Boolean  @default(false)
+  relatedTiltId    String?
+  relatedSessionId String?
+  createdAt        DateTime @default(now())
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+  @@map("mental_edge_alerts")
+}
+
+model TradingSession {
+  id              String              @id @default(cuid())
+  userId          String
+  sessionDate     DateTime            @db.Date
+  sessionStart    DateTime
+  sessionEnd      DateTime?
+  tradeCount      Int                 @default(0)
+  winCount        Int                 @default(0)
+  lossCount       Int                 @default(0)
+  totalPnl        Decimal             @default(0)
+  disciplineScore Decimal?
+  behavioralScore Decimal?
+  tiltEventCount  Int                 @default(0)
+  peakRiskLevel   MentalEdgeRiskLevel @default(GREEN)
+
+  @@unique([userId, sessionDate])
+  @@index([userId, sessionDate])
+  @@map("trading_sessions")
+}
+
+enum TaxAssetClass {
+  EQUITY
+  EQUITY_OPTION
+  INDEX_OPTION_1256
+  FUTURE_1256
+  CRYPTO
+  PREDICTION_MARKET
+  DIVIDEND
+  INTEREST
+  OTHER
+}
+
+enum TaxTreatment {
+  SHORT_TERM
+  LONG_TERM
+  SIXTY_FORTY
+  ORDINARY_INCOME
+  QUALIFIED_DIVIDEND
+}
+
+enum ClassificationStatus {
+  CLASSIFIED
+  UNRESOLVED
+  CPA_PENDING
+  VOIDED
+}
+
+enum WashSaleStatus {
+  NONE
+  FLAGGED
+  CONFIRMED
+  DISMISSED
+}
+
+enum WashSaleResolutionMethod {
+  NONE
+  CONSERVATIVE_EXCLUSION
+  BASIS_ADJUSTED
+  CPA_OVERRIDE
+  DISMISSED
+}
+
+enum FilingStatus {
+  SINGLE
+  MARRIED_JOINT
+  MARRIED_SEPARATE
+  HEAD_OF_HOUSEHOLD
+}
+
+enum QuarterStatus {
+  PAID
+  UPCOMING
+  PROJECTED
+  OVERDUE
+}
+
+enum LedgerEntryType {
+  RESERVE
+  RELEASE
+  QUARTERLY_PAYMENT
+  MANUAL_ADJUSTMENT
+}
+
+enum RecommendationStatus {
+  ACTIVE
+  ACCEPTED
+  DISMISSED
+  EXPIRED
+}
+
+enum PredictionMarketTreatment {
+  ORDINARY_INCOME
+  CAPITAL_GAIN
+  CPA_MANAGED
+}
+
+model Section1256Config {
+  id          String   @id @default(cuid())
+  symbol      String   @unique
+  description String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("section_1256_config")
+}
+
+model TaxYearProfile {
+  id                        String                    @id @default(cuid())
+  userId                    String
+  taxYear                   Int
+  filingStatus              FilingStatus              @default(SINGLE)
+  stateCode                 String?
+  estimatedOtherIncome      Decimal                   @default(0) @db.Decimal(14, 2)
+  priorYearTotalTax         Decimal?                  @db.Decimal(14, 2)
+  priorYearAGI              Decimal?                  @db.Decimal(14, 2)
+  withholdingYTD            Decimal                   @default(0) @db.Decimal(14, 2)
+  predictionMarketTreatment PredictionMarketTreatment @default(ORDINARY_INCOME)
+  isTraderTaxStatus         Boolean                   @default(false)
+  createdAt                 DateTime                  @default(now())
+  updatedAt                 DateTime                  @updatedAt
+
+  user      User                   @relation(fields: [userId], references: [id])
+  lots      TaxLot[]
+  snapshots TaxLiabilitySnapshot[]
+  quarters  QuarterlyPayment[]
+
+  @@unique([userId, taxYear])
+  @@index([userId])
+  @@map("tax_year_profiles")
+}
+
+model TaxLot {
+  id                      String                   @id @default(cuid())
+  userId                  String
+  taxYearProfileId        String
+  tradeExecutionId        String?                  @unique
+  externalTradeId         String?
+  taxYear                 Int
+  ticker                  String
+  normalizedTicker        String
+  underlyingSymbol        String?
+  accountId               String?
+  broker                  String?
+  side                    String?
+  assetClass              TaxAssetClass
+  treatment               TaxTreatment
+  status                  ClassificationStatus     @default(CLASSIFIED)
+  reviewReason            String?
+  openedAt                DateTime?
+  closedAt                DateTime
+  holdingDays             Int?
+  quantity                Decimal                  @db.Decimal(14, 4)
+  proceeds                Decimal                  @db.Decimal(14, 2)
+  costBasis               Decimal                  @db.Decimal(14, 2)
+  fees                    Decimal                  @default(0) @db.Decimal(14, 2)
+  realizedGain            Decimal                  @db.Decimal(14, 2)
+  gainLongPortion         Decimal?                 @db.Decimal(14, 2)
+  gainShortPortion        Decimal?                 @db.Decimal(14, 2)
+  washSaleStatus          WashSaleStatus           @default(NONE)
+  washSaleNote            String?
+  potentialDisallowedLoss Decimal?                 @db.Decimal(14, 2)
+  replacementTradeId      String?
+  replacementLotId        String?
+  basisAdjustmentAmount   Decimal?                 @db.Decimal(14, 2)
+  resolutionMethod        WashSaleResolutionMethod @default(NONE)
+  resolvedAt              DateTime?
+  source                  String                   @default("EDGEFLOW")
+  voidedAt                DateTime?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id])
+  taxYearProfile TaxYearProfile  @relation(fields: [taxYearProfileId], references: [id])
+  tradeExecution TradeExecution? @relation(fields: [tradeExecutionId], references: [id])
+
+  @@index([userId, taxYear, status])
+  @@index([userId, normalizedTicker, closedAt])
+  @@map("tax_lots")
+}
+
+model TaxLiabilitySnapshot {
+  id                     String   @id @default(cuid())
+  userId                 String
+  taxYearProfileId       String
+  taxYear                Int
+  shortTermNetGain       Decimal  @db.Decimal(14, 2)
+  longTermNetGain        Decimal  @db.Decimal(14, 2)
+  ordinaryTradingIncome  Decimal  @db.Decimal(14, 2)
+  section1256NetGain     Decimal  @db.Decimal(14, 2)
+  deferredWashSaleLosses Decimal  @db.Decimal(14, 2)
+  unresolvedTradeCount   Int      @default(0)
+  dataCompleteness       Decimal  @db.Decimal(5, 4)
+  estFederalTax          Decimal  @db.Decimal(14, 2)
+  estStateTax            Decimal  @db.Decimal(14, 2)
+  estTotalTax            Decimal  @db.Decimal(14, 2)
+  effectiveRate          Decimal  @db.Decimal(6, 4)
+  marginalFederalRate    Decimal  @db.Decimal(6, 4)
+  bracketHeadroom        Decimal? @db.Decimal(14, 2)
+  safeHarborTarget       Decimal? @db.Decimal(14, 2)
+  reservedBalance        Decimal  @db.Decimal(14, 2)
+  fundingGap             Decimal  @db.Decimal(14, 2)
+  healthScore            Int
+  onTrack                Boolean
+  triggerType            String
+  createdAt              DateTime @default(now())
+
+  user           User           @relation(fields: [userId], references: [id])
+  taxYearProfile TaxYearProfile @relation(fields: [taxYearProfileId], references: [id])
+
+  @@index([userId, taxYear, createdAt])
+  @@map("tax_liability_snapshots")
+}
+
+model TaxWalletLedger {
+  id           String          @id @default(cuid())
+  userId       String
+  taxYear      Int
+  entryType    LedgerEntryType
+  amount       Decimal         @db.Decimal(14, 2)
+  relatedLotId String?
+  note         String?
+  createdAt    DateTime        @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, taxYear, createdAt])
+  @@map("tax_wallet_ledger")
+}
+
+model QuarterlyPayment {
+  id               String        @id @default(cuid())
+  taxYearProfileId String
+  userId           String
+  quarter          Int
+  dueDate          DateTime
+  projectedAmount  Decimal       @db.Decimal(14, 2)
+  paidAmount       Decimal?      @db.Decimal(14, 2)
+  paidAt           DateTime?
+  status           QuarterStatus @default(PROJECTED)
+
+  taxYearProfile TaxYearProfile @relation(fields: [taxYearProfileId], references: [id])
+  user           User           @relation(fields: [userId], references: [id])
+
+  @@unique([taxYearProfileId, quarter])
+  @@index([userId, dueDate])
+  @@map("quarterly_payments")
+}
+
+model TaxRecommendation {
+  id                String               @id @default(cuid())
+  userId            String
+  taxYear           Int
+  category          String
+  title             String
+  body              String               @db.Text
+  estimatedSavings  Decimal?             @db.Decimal(14, 2)
+  deadline          DateTime?
+  requiresCpaReview Boolean              @default(true)
+  status            RecommendationStatus @default(ACTIVE)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, taxYear, status])
+  @@map("tax_recommendations")
+}
+
+enum FinancialAccountType {
+  CHECKING
+  SAVINGS
+  CREDIT_CARD
+  BROKERAGE
+  LOAN
+  MORTGAGE
+  CASH
+  OTHER
+}
+
+enum MoneyDataSource {
+  MANUAL
+  CSV
+  PLAID
+  INTERNAL
+}
+
+enum CategorySource {
+  RULE
+  MERCHANT_MAP
+  USER_OVERRIDE
+  AI
+  UNCATEGORIZED
+}
+
+enum ImportStatus {
+  PENDING
+  COMMITTED
+  REVERTED
+  FAILED
+}
+
+model FinancialAccount {
+  id               String               @id @default(cuid())
+  userId           String
+  name             String
+  type             FinancialAccountType
+  institution      String?
+  mask             String?
+  currency         String               @default("USD")
+  currentBalance   Decimal              @default(0) @db.Decimal(18, 2)
+  balanceAsOf      DateTime?
+  source           MoneyDataSource      @default(MANUAL)
+  externalId       String?
+  invertAmountSign Boolean              @default(false)
+  isActive         Boolean              @default(true)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions  FinancialTransaction[]
+  importBatches ImportBatch[]
+
+  @@unique([source, externalId])
+  @@index([userId, isActive])
+}
+
+model SpendingCategory {
+  id              String  @id @default(cuid())
+  slug            String  @unique
+  name            String
+  parentId        String?
+  isDiscretionary Boolean @default(true)
+  isSpending      Boolean @default(true)
+  sortOrder       Int     @default(100)
+  icon            String?
+  colorToken      String?
+  isActive        Boolean @default(true)
+
+  parent           SpendingCategory?          @relation("CategoryTree", fields: [parentId], references: [id])
+  children         SpendingCategory[]         @relation("CategoryTree")
+  transactions     FinancialTransaction[]
+  merchantDefaults MerchantProfile[]
+  overrides        MerchantCategoryOverride[]
+
+  @@index([parentId, sortOrder])
+}
+
+model MerchantProfile {
+  id                String   @id @default(cuid())
+  normalizedName    String   @unique
+  displayName       String
+  mcc               String?
+  logoUrl           String?
+  website           String?
+  defaultCategoryId String?
+  confirmations     Int      @default(0)
+  isVerified        Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  defaultCategory SpendingCategory?          @relation(fields: [defaultCategoryId], references: [id])
+  transactions    FinancialTransaction[]
+  overrides       MerchantCategoryOverride[]
+
+  @@index([defaultCategoryId])
+}
+
+model MerchantCategoryOverride {
+  id         String   @id @default(cuid())
+  userId     String
+  merchantId String
+  categoryId String
+  createdAt  DateTime @default(now())
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  merchant MerchantProfile  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  category SpendingCategory @relation(fields: [categoryId], references: [id])
+
+  @@unique([userId, merchantId])
+  @@index([merchantId])
+}
+
+model FinancialTransaction {
+  id                   String          @id @default(cuid())
+  userId               String
+  accountId            String
+  postedAt             DateTime        @db.Date
+  amount               Decimal         @db.Decimal(18, 2)
+  rawDescription       String
+  normalizedName       String
+  merchantId           String?
+  categoryId           String?
+  categorySource       CategorySource  @default(UNCATEGORIZED)
+  confidence           Float?
+  isRecurring          Boolean         @default(false)
+  isTransfer           Boolean         @default(false)
+  transferPairId       String?
+  excludedFromSpending Boolean         @default(false)
+  source               MoneyDataSource
+  externalId           String?
+  importBatchId        String?
+  dedupeHash           String          @unique
+  notes                String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     FinancialAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  merchant    MerchantProfile?  @relation(fields: [merchantId], references: [id])
+  category    SpendingCategory? @relation(fields: [categoryId], references: [id])
+  importBatch ImportBatch?      @relation(fields: [importBatchId], references: [id])
+
+  @@index([userId, postedAt])
+  @@index([accountId, postedAt])
+  @@index([userId, categoryId, postedAt])
+  @@index([userId, merchantId])
+  @@index([importBatchId])
+}
+
+model ImportBatch {
+  id            String          @id @default(cuid())
+  userId        String
+  accountId     String
+  source        MoneyDataSource
+  status        ImportStatus    @default(PENDING)
+  filename      String?
+  rowCount      Int             @default(0)
+  importedCount Int             @default(0)
+  skippedCount  Int             @default(0)
+  errorCount    Int             @default(0)
+  columnMapping Json?
+  errors        Json?
+  createdAt     DateTime        @default(now())
+  committedAt   DateTime?
+  revertedAt    DateTime?
+
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      FinancialAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transactions FinancialTransaction[]
+
+  @@index([userId, createdAt])
+}
+
+model SpendingSnapshot {
+  id                   String   @id @default(cuid())
+  userId               String
+  periodStart          DateTime @db.Date
+  periodEnd            DateTime @db.Date
+  inflow               Decimal  @db.Decimal(18, 2)
+  outflow              Decimal  @db.Decimal(18, 2)
+  net                  Decimal  @db.Decimal(18, 2)
+  savingsRate          Float?
+  discretionaryOutflow Decimal  @db.Decimal(18, 2)
+  essentialOutflow     Decimal  @db.Decimal(18, 2)
+  transactionCount     Int
+  byCategory           Json
+  generatedAt          DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, periodStart, periodEnd])
+  @@index([userId, periodStart])
+}
+
+model MoneyAssumptions {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  savingsApy      Float @default(0.04)
+  etfAnnualReturn Float @default(0.07)
+  debtApr         Float @default(0.22)
+  inflationRate   Float @default(0.03)
+  horizonsYears   Int[] @default([1, 5, 10, 20])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

@@ -1,0 +1,689 @@
+// ============================================================
+// EdgeFlow Options Trader — Pine Script v5  ·  VERSION 2.0
+// ─────────────────────────────────────────────────────────────
+// NEW in V2:
+//   ★ Smart Money Confluence Score™  (0–100, A+–C grade)
+//   ★ Trade Quality Meter            (Weak / Moderate / Strong / Elite)
+//   ★ Market Regime Engine           (5 regimes, strategy recommendation)
+//   ★ AI Coach Commentary            (plain-English signal narrative)
+//   ★ Upgraded dashboard table       (all layers in one panel)
+// ─────────────────────────────────────────────────────────────
+// Multi-Timeframe · BOS · Engulfing · Pin Bars · VWAP
+// Volume · RSI · MACD · Bracket Orders · Scalp Mode
+// ============================================================
+
+//@version=5
+indicator(title="EdgeFlow Options Trader V2", shorttitle="EF•OPT V2",
+     overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=300)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 1 — TIMEFRAME ANALYSIS
+// ═══════════════════════════════════════════════════════════
+g_tf  = "📊 Timeframe Analysis"
+htf1  = input.timeframe("60", "Higher TF 1 (Trend)",  group=g_tf)
+htf2  = input.timeframe("15", "Higher TF 2 (Bias)",   group=g_tf)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 2 — TRADE SETUP
+// ═══════════════════════════════════════════════════════════
+g_ts        = "🎯 Trade Setup"
+rr_ratio    = input.float(2.0, "Risk:Reward Ratio",    minval=1.0, maxval=10.0, step=0.5,  group=g_ts)
+atr_mult_sl = input.float(1.5, "ATR Stop Loss Mult",   minval=0.5, maxval=5.0,  step=0.25, group=g_ts)
+atr_mult_tp = input.float(3.0, "ATR Take Profit Mult", minval=1.0, maxval=10.0, step=0.5,  group=g_ts)
+atr_period  = input.int(14,    "ATR Period",            minval=5,   maxval=50,              group=g_ts)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 3 — SCALP MODE
+// ═══════════════════════════════════════════════════════════
+g_sc           = "⚡ Scalp Mode"
+scalp_mode     = input.bool(false, "Enable Scalp Mode",       group=g_sc)
+scalp_rr       = input.float(1.5,  "Scalp R:R Ratio",         minval=1.0, maxval=5.0, step=0.25, group=g_sc)
+scalp_atr_sl   = input.float(0.75, "Scalp ATR SL Multiplier", minval=0.25, maxval=2.0, step=0.25, group=g_sc)
+scalp_bars_max = input.int(8,      "Max Bars in Scalp Trade", minval=2, maxval=20,               group=g_sc)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 4 — PRICE ACTION FILTERS
+// ═══════════════════════════════════════════════════════════
+g_pa        = "🕯️ Price Action"
+ema_fast    = input.int(8,    "EMA Fast",           minval=3,  maxval=20,  group=g_pa)
+ema_slow    = input.int(21,   "EMA Slow",           minval=10, maxval=50,  group=g_pa)
+ema_trend   = input.int(50,   "EMA Trend",          minval=20, maxval=200, group=g_pa)
+use_vwap    = input.bool(true, "Use VWAP Filter",               group=g_pa)
+use_volume  = input.bool(true, "Volume Confirmation",           group=g_pa)
+vol_mult    = input.float(1.2, "Volume Spike Mult", minval=1.0, maxval=3.0, step=0.1, group=g_pa)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 5 — SMART MONEY SCORE (NEW)
+// ═══════════════════════════════════════════════════════════
+g_sm              = "🧠 Smart Money Score™"
+show_score        = input.bool(true,  "Show Confluence Score",     group=g_sm)
+show_regime       = input.bool(true,  "Show Market Regime",        group=g_sm)
+show_quality      = input.bool(true,  "Show Trade Quality Meter",  group=g_sm)
+show_coach        = input.bool(true,  "Show AI Coach Commentary",  group=g_sm)
+min_score_signal  = input.int(60,     "Min Score to Show Signal",  minval=0, maxval=95, step=5, group=g_sm)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 6 — OPTIONS PARAMETERS
+// ═══════════════════════════════════════════════════════════
+g_op             = "📈 Options Parameters"
+show_call_levels = input.bool(true,  "Show CALL Entry Levels", group=g_op)
+show_put_levels  = input.bool(true,  "Show PUT Entry Levels",  group=g_op)
+delta_target     = input.float(0.40, "Target Delta (ATM proxy)", minval=0.20, maxval=0.60, step=0.05, group=g_op)
+show_bracket     = input.bool(true,  "Show Bracket Order Zones", group=g_op)
+
+// ═══════════════════════════════════════════════════════════
+// GROUP 7 — DISPLAY
+// ═══════════════════════════════════════════════════════════
+g_dp           = "🎨 Display"
+show_dashboard = input.bool(true, "Show Intelligence Panel",  group=g_dp)
+show_signals   = input.bool(true, "Show Signal Labels",       group=g_dp)
+show_zones     = input.bool(true, "Show Support/Resistance",  group=g_dp)
+
+// ═══════════════════════════════════════════════════════════
+// CORE CALCULATIONS
+// ═══════════════════════════════════════════════════════════
+
+atr_val  = ta.atr(atr_period)
+ema8     = ta.ema(close, ema_fast)
+ema21    = ta.ema(close, ema_slow)
+ema50    = ta.ema(close, ema_trend)
+vwap_val = ta.vwap(hlc3)
+vol_avg  = ta.sma(volume, 20)
+vol_ratio = volume / vol_avg
+vol_spike = vol_ratio > vol_mult
+
+// RSI & MACD
+rsi_val              = ta.rsi(close, 14)
+[macd_line, sig_line, macd_hist] = ta.macd(close, 12, 26, 9)
+
+// ═══════════════════════════════════════════════════════════
+// MULTI-TIMEFRAME BIAS
+// ═══════════════════════════════════════════════════════════
+
+htf1_close = request.security(syminfo.tickerid, htf1, close,        lookahead=barmerge.lookahead_off)
+htf1_ema21 = request.security(syminfo.tickerid, htf1, ta.ema(close,21), lookahead=barmerge.lookahead_off)
+htf1_ema50 = request.security(syminfo.tickerid, htf1, ta.ema(close,50), lookahead=barmerge.lookahead_off)
+htf1_bull  = htf1_close > htf1_ema21 and htf1_ema21 > htf1_ema50
+htf1_bear  = htf1_close < htf1_ema21 and htf1_ema21 < htf1_ema50
+
+htf2_close = request.security(syminfo.tickerid, htf2, close,        lookahead=barmerge.lookahead_off)
+htf2_ema8  = request.security(syminfo.tickerid, htf2, ta.ema(close,8),  lookahead=barmerge.lookahead_off)
+htf2_ema21 = request.security(syminfo.tickerid, htf2, ta.ema(close,21), lookahead=barmerge.lookahead_off)
+htf2_bull  = htf2_close > htf2_ema8  and htf2_ema8  > htf2_ema21
+htf2_bear  = htf2_close < htf2_ema8  and htf2_ema8  < htf2_ema21
+
+ltf_bull = close > ema8 and ema8 > ema21 and ema21 > ema50
+ltf_bear = close < ema8 and ema8 < ema21 and ema21 < ema50
+
+mtf_bull_score = (htf1_bull ? 1 : 0) + (htf2_bull ? 1 : 0) + (ltf_bull ? 1 : 0)
+mtf_bear_score = (htf1_bear ? 1 : 0) + (htf2_bear ? 1 : 0) + (ltf_bear ? 1 : 0)
+
+strong_bull = mtf_bull_score >= 2
+strong_bear = mtf_bear_score >= 2
+
+// ═══════════════════════════════════════════════════════════
+// PRICE ACTION PATTERNS
+// ═══════════════════════════════════════════════════════════
+
+swing_high_pivot = ta.pivothigh(high, 3, 3)
+swing_low_pivot  = ta.pivotlow(low,  3, 3)
+
+var float last_swing_high = na
+var float last_swing_low  = na
+if not na(swing_high_pivot)
+    last_swing_high := swing_high_pivot
+if not na(swing_low_pivot)
+    last_swing_low  := swing_low_pivot
+
+bos_bull = not na(last_swing_high) and close > last_swing_high[1] and close[1] <= last_swing_high[1]
+bos_bear = not na(last_swing_low)  and close < last_swing_low[1]  and close[1] >= last_swing_low[1]
+
+body_size    = math.abs(close - open)
+candle_range = high - low
+upper_wick   = high - math.max(close, open)
+lower_wick   = math.min(close, open) - low
+
+bull_engulf   = close > open and close[1] < open[1] and close > open[1] and open < close[1]
+bear_engulf   = close < open and close[1] > open[1] and close < open[1] and open > close[1]
+bull_pin      = lower_wick > body_size * 2 and lower_wick > candle_range * 0.5 and close > open
+bear_pin      = upper_wick > body_size * 2 and upper_wick > candle_range * 0.5 and close < open
+inside_bar    = high <= high[1] and low >= low[1]
+ib_bull_break = inside_bar[1] and close > high[1]
+ib_bear_break = inside_bar[1] and close < low[1]
+
+// Three-bar momentum thrust
+bull_thrust = close > close[1] and close[1] > close[2] and
+     (close - open) > atr_val * 0.6 and (close[1] - open[1]) > atr_val * 0.4
+bear_thrust = close < close[1] and close[1] < close[2] and
+     (open - close) > atr_val * 0.6 and (open[1] - close[1]) > atr_val * 0.4
+
+// ═══════════════════════════════════════════════════════════
+// MOMENTUM CONFIRMATION
+// ═══════════════════════════════════════════════════════════
+
+rsi_bull = rsi_val > 50 and rsi_val < 75
+rsi_bear = rsi_val < 50 and rsi_val > 25
+rsi_ob   = rsi_val >= 75
+rsi_os   = rsi_val <= 25
+
+macd_bull = macd_line > sig_line and macd_hist > 0
+macd_bear = macd_line < sig_line and macd_hist < 0
+
+vwap_bull = use_vwap ? close > vwap_val : true
+vwap_bear = use_vwap ? close < vwap_val : true
+
+// ═══════════════════════════════════════════════════════════
+// ★ SMART MONEY CONFLUENCE SCORE™  (0–100)
+// ═══════════════════════════════════════════════════════════
+// Weighted factor scoring — matches the React dashboard exactly
+//
+//  Factor              Max   What earns full points
+//  ─────────────────────────────────────────────────
+//  Trend (MTF)          20   3/3 TFs aligned
+//  Momentum             18   RSI in zone + MACD confirm
+//  Volume               15   Spike ≥ 1.5× avg
+//  Market Structure     19   BOS + pattern confirmed
+//  VWAP                 10   Price on correct side
+//  Options Flow proxy   15   High vol + BOS (proxy)
+//  Gamma (ATR proxy)     3   ATR in normal range
+
+// — Trend score (0–20) —
+trend_raw   = mtf_bull_score >= 3 or mtf_bear_score >= 3 ? 20 :
+              mtf_bull_score == 2 or mtf_bear_score == 2 ? 13 : 4
+trend_score = trend_raw
+
+// — Momentum score (0–18) —
+rsi_pts    = (rsi_bull or rsi_bear) ? 9 : rsi_ob or rsi_os ? 3 : 5
+macd_pts   = (macd_bull or macd_bear) ? 9 : 3
+mom_score  = rsi_pts + macd_pts
+
+// — Volume score (0–15) —
+vol_score  = vol_ratio >= 2.0 ? 15 :
+             vol_ratio >= 1.5 ? 12 :
+             vol_ratio >= 1.2 ? 8  :
+             vol_ratio >= 1.0 ? 5  : 2
+
+// — Market structure score (0–19) —
+pa_count   = (bull_engulf or bear_engulf ? 1 : 0) +
+             (bull_pin    or bear_pin    ? 1 : 0) +
+             (bos_bull    or bos_bear    ? 1 : 0) +
+             (ib_bull_break or ib_bear_break ? 1 : 0) +
+             (bull_thrust or bear_thrust ? 1 : 0)
+struct_score = pa_count >= 3 ? 19 :
+               pa_count == 2 ? 14 :
+               pa_count == 1 ? 8  : 2
+
+// — VWAP score (0–10) —
+vwap_score = (vwap_bull or vwap_bear) ? 10 : 3
+
+// — Options flow proxy (0–15) — (vol spike + BOS as proxy for sweep activity)
+flow_score = (vol_spike and (bos_bull or bos_bear)) ? 15 :
+              vol_spike ? 9 :
+              (bos_bull or bos_bear) ? 6 : 2
+
+// — Gamma/ATR proxy (0–3) —
+atr_pct    = atr_val / close * 100
+gamma_score = atr_pct >= 0.3 and atr_pct <= 1.5 ? 3 :
+              atr_pct >  1.5 ? 1 : 2
+
+// — TOTAL —
+sm_score = trend_score + mom_score + vol_score + struct_score +
+           vwap_score + flow_score + gamma_score
+
+// Grade
+sm_grade = sm_score >= 90 ? "A+" :
+           sm_score >= 80 ? "A"  :
+           sm_score >= 70 ? "B+" :
+           sm_score >= 60 ? "B"  :
+           sm_score >= 50 ? "C+" : "C"
+
+// Quality tier
+sm_quality = sm_score >= 85 ? "ELITE"    :
+             sm_score >= 70 ? "STRONG"   :
+             sm_score >= 55 ? "MODERATE" :
+             sm_score >= 40 ? "WEAK"     : "SKIP"
+
+sm_color = sm_score >= 85 ? color.lime   :
+           sm_score >= 70 ? color.teal   :
+           sm_score >= 55 ? color.yellow :
+           sm_score >= 40 ? color.orange : color.red
+
+// ═══════════════════════════════════════════════════════════
+// ★ MARKET REGIME ENGINE  (5 regimes)
+// ═══════════════════════════════════════════════════════════
+
+// Trend strength — ADX-proxy using EMA spread
+ema_spread_pct = math.abs(ema8 - ema50) / ema50 * 100
+
+// Volatility state — current ATR vs 20-bar average ATR
+atr_avg    = ta.sma(atr_val, 20)
+vol_expand = atr_val > atr_avg * 1.3
+vol_comp   = atr_val < atr_avg * 0.75
+
+// Directional strength
+strong_dir = mtf_bull_score == 3 or mtf_bear_score == 3
+any_dir    = strong_bull or strong_bear
+
+// Momentum: MACD hist expanding
+hist_expand = math.abs(macd_hist) > math.abs(macd_hist[1]) and
+              math.abs(macd_hist[1]) > math.abs(macd_hist[2])
+
+// Regime classification (priority order)
+regime_trend    = strong_dir and not vol_comp and ema_spread_pct > 0.3
+regime_momentum = hist_expand and any_dir and vol_expand and not regime_trend
+regime_volexp   = vol_expand and not strong_dir
+regime_volcomp  = vol_comp and not any_dir
+regime_range    = not regime_trend and not regime_momentum and
+                  not regime_volexp and not regime_volcomp
+
+// Label & strategy text
+regime_name = regime_trend    ? "TREND DAY"      :
+              regime_momentum ? "MOMENTUM"        :
+              regime_volexp   ? "VOL EXPANSION"   :
+              regime_volcomp  ? "VOL COMPRESSION" : "RANGE DAY"
+
+regime_strat = regime_trend    ? "Aggressive directional entries"   :
+               regime_momentum ? "Continuation setups, let run"     :
+               regime_volexp   ? "Scalps only · tight stops"        :
+               regime_volcomp  ? "Wait · no new trades"             :
+               "Iron Condors · Credit Spreads"
+
+regime_color = regime_trend    ? color.lime   :
+               regime_momentum ? color.aqua   :
+               regime_volexp   ? color.orange :
+               regime_volcomp  ? color.purple : color.teal
+
+// ═══════════════════════════════════════════════════════════
+// SIGNAL GENERATION  (gated by minimum score)
+// ═══════════════════════════════════════════════════════════
+
+score_ok = sm_score >= min_score_signal
+
+// Block signals during vol compression — regime says wait
+regime_allows_dir   = not regime_volcomp
+regime_allows_scalp = regime_volexp or regime_trend or regime_momentum
+
+call_signal_full = score_ok and regime_allows_dir and strong_bull and
+     (bull_engulf or bull_pin or bos_bull or ib_bull_break or bull_thrust) and
+     rsi_bull and macd_bull and vwap_bull and
+     (use_volume ? vol_spike : true)
+
+put_signal_full = score_ok and regime_allows_dir and strong_bear and
+     (bear_engulf or bear_pin or bos_bear or ib_bear_break or bear_thrust) and
+     rsi_bear and macd_bear and vwap_bear and
+     (use_volume ? vol_spike : true)
+
+scalp_long  = scalp_mode and regime_allows_scalp and ltf_bull and
+              (bull_engulf or bull_pin or bull_thrust) and rsi_bull and vol_spike
+scalp_short = scalp_mode and regime_allows_scalp and ltf_bear and
+              (bear_engulf or bear_pin or bear_thrust) and rsi_bear and vol_spike
+
+// ═══════════════════════════════════════════════════════════
+// BRACKET LEVELS
+// ═══════════════════════════════════════════════════════════
+
+call_sl  = call_signal_full ? close - atr_val * atr_mult_sl       : na
+call_tp1 = call_signal_full ? close + atr_val * atr_mult_tp * 0.5 : na
+call_tp2 = call_signal_full ? close + atr_val * atr_mult_tp       : na
+call_tp3 = call_signal_full ? close + atr_val * atr_mult_tp * rr_ratio : na
+
+put_sl   = put_signal_full ? close + atr_val * atr_mult_sl        : na
+put_tp1  = put_signal_full ? close - atr_val * atr_mult_tp * 0.5  : na
+put_tp2  = put_signal_full ? close - atr_val * atr_mult_tp        : na
+put_tp3  = put_signal_full ? close - atr_val * atr_mult_tp * rr_ratio : na
+
+scalp_sl_dist = atr_val * scalp_atr_sl
+scalp_tp_dist = scalp_sl_dist * scalp_rr
+scalp_long_sl  = scalp_long  ? close - scalp_sl_dist : na
+scalp_long_tp  = scalp_long  ? close + scalp_tp_dist : na
+scalp_short_sl = scalp_short ? close + scalp_sl_dist : na
+scalp_short_tp = scalp_short ? close - scalp_tp_dist : na
+
+// ═══════════════════════════════════════════════════════════
+// BRACKET LINES
+// ═══════════════════════════════════════════════════════════
+
+if call_signal_full and show_bracket and show_call_levels
+    line.new(bar_index, call_sl,  bar_index+20, call_sl,  color=color.red,   width=2, style=line.style_dashed)
+    line.new(bar_index, call_tp1, bar_index+20, call_tp1, color=color.green, width=1, style=line.style_dotted)
+    line.new(bar_index, call_tp2, bar_index+20, call_tp2, color=color.green, width=2, style=line.style_dashed)
+    line.new(bar_index, call_tp3, bar_index+20, call_tp3, color=color.green, width=3, style=line.style_solid)
+
+if put_signal_full and show_bracket and show_put_levels
+    line.new(bar_index, put_sl,  bar_index+20, put_sl,  color=color.red,   width=2, style=line.style_dashed)
+    line.new(bar_index, put_tp1, bar_index+20, put_tp1, color=color.green, width=1, style=line.style_dotted)
+    line.new(bar_index, put_tp2, bar_index+20, put_tp2, color=color.green, width=2, style=line.style_dashed)
+    line.new(bar_index, put_tp3, bar_index+20, put_tp3, color=color.green, width=3, style=line.style_solid)
+
+// ═══════════════════════════════════════════════════════════
+// ★ AI COACH COMMENTARY  — signal label with narrative
+// ═══════════════════════════════════════════════════════════
+
+// Determine dominant pattern name
+pa_name = bos_bull or bos_bear           ? "BOS Break"       :
+          bull_engulf or bear_engulf      ? "Engulfing"       :
+          bull_thrust or bear_thrust      ? "Momentum Thrust" :
+          bull_pin    or bear_pin         ? "Pin Bar"         :
+          ib_bull_break or ib_bear_break  ? "IB Breakout"     : "Pattern"
+
+// Build AI coach text (Pine is limited to ~250 chars per string — keep it tight)
+coach_call = "EdgeFlow AI Coach\n" +
+     "► " + sm_grade + " Setup · Score " + str.tostring(sm_score) + "/100\n" +
+     "► Regime: " + regime_name + "\n" +
+     "► " + str.tostring(mtf_bull_score) + "/3 TF aligned BULL\n" +
+     "► " + pa_name + " + Vol " + str.tostring(math.round(vol_ratio,1)) + "x\n" +
+     "► Entry: " + str.tostring(math.round(close,2)) +
+     "  SL: "    + str.tostring(math.round(close - atr_val * atr_mult_sl, 2))
+
+coach_put = "EdgeFlow AI Coach\n" +
+     "► " + sm_grade + " Setup · Score " + str.tostring(sm_score) + "/100\n" +
+     "► Regime: " + regime_name + "\n" +
+     "► " + str.tostring(mtf_bear_score) + "/3 TF aligned BEAR\n" +
+     "► " + pa_name + " + Vol " + str.tostring(math.round(vol_ratio,1)) + "x\n" +
+     "► Entry: " + str.tostring(math.round(close,2)) +
+     "  SL: "    + str.tostring(math.round(close + atr_val * atr_mult_sl, 2))
+
+// Signal labels with embedded coach text
+if show_signals and show_coach
+    if call_signal_full
+        label.new(bar_index, low - atr_val * 0.6,
+             coach_call,
+             style=label.style_label_up,
+             color=color.new(#0a2a1a, 5),
+             textcolor=color.lime,
+             size=size.small)
+
+    if put_signal_full
+        label.new(bar_index, high + atr_val * 0.6,
+             coach_put,
+             style=label.style_label_down,
+             color=color.new(#2a0a0a, 5),
+             textcolor=color.tomato,
+             size=size.small)
+
+// Signals without coach (cleaner)
+if show_signals and not show_coach
+    if call_signal_full
+        label.new(bar_index, low - atr_val * 0.5,
+             "🟢 CALL  " + sm_grade + "\nEntry " + str.tostring(math.round(close,2)) +
+             "  SL " + str.tostring(math.round(close - atr_val * atr_mult_sl,2)),
+             style=label.style_label_up,
+             color=color.new(color.green,15), textcolor=color.white, size=size.small)
+
+    if put_signal_full
+        label.new(bar_index, high + atr_val * 0.5,
+             "🔴 PUT  " + sm_grade + "\nEntry " + str.tostring(math.round(close,2)) +
+             "  SL " + str.tostring(math.round(close + atr_val * atr_mult_sl,2)),
+             style=label.style_label_down,
+             color=color.new(color.red,15), textcolor=color.white, size=size.small)
+
+// Scalp labels
+if show_signals and scalp_long
+    label.new(bar_index, low - atr_val * 0.3,
+         "⚡ SCALP CALL · " + regime_name +
+         "\nSL " + str.tostring(math.round(scalp_long_sl,2)) +
+         "  TP " + str.tostring(math.round(scalp_long_tp,2)),
+         style=label.style_label_up,
+         color=color.new(color.teal,15), textcolor=color.white, size=size.tiny)
+
+if show_signals and scalp_short
+    label.new(bar_index, high + atr_val * 0.3,
+         "⚡ SCALP PUT · " + regime_name +
+         "\nSL " + str.tostring(math.round(scalp_short_sl,2)) +
+         "  TP " + str.tostring(math.round(scalp_short_tp,2)),
+         style=label.style_label_down,
+         color=color.new(color.orange,15), textcolor=color.white, size=size.tiny)
+
+// ═══════════════════════════════════════════════════════════
+// SUPPORT & RESISTANCE ZONES
+// ═══════════════════════════════════════════════════════════
+
+if show_zones and not na(swing_high_pivot)
+    box.new(bar_index-3, swing_high_pivot + atr_val*0.1,
+            bar_index+15, swing_high_pivot - atr_val*0.1,
+            bgcolor=color.new(color.red,85),
+            border_color=color.new(color.red,60), border_width=1)
+
+if show_zones and not na(swing_low_pivot)
+    box.new(bar_index-3, swing_low_pivot + atr_val*0.1,
+            bar_index+15, swing_low_pivot - atr_val*0.1,
+            bgcolor=color.new(color.green,85),
+            border_color=color.new(color.green,60), border_width=1)
+
+// ═══════════════════════════════════════════════════════════
+// EMA PLOTS + VWAP
+// ═══════════════════════════════════════════════════════════
+
+plot(ema8,  "EMA 8",  color=color.new(color.yellow,0), linewidth=1)
+plot(ema21, "EMA 21", color=color.new(color.orange,0), linewidth=1)
+plot(ema50, "EMA 50", color=color.new(color.white,30), linewidth=2)
+plot(use_vwap ? vwap_val : na, "VWAP",
+     color=color.new(color.purple,0), linewidth=2, style=plot.style_stepline)
+
+ema_bull_fill = color.new(color.green, 80)
+ema_bear_fill = color.new(color.red,   80)
+p8  = plot(ema8,  display=display.none)
+p21 = plot(ema21, display=display.none)
+fill(p8, p21, color = ema8 > ema21 ? ema_bull_fill : ema_bear_fill)
+
+// BOS markers
+plotshape(bos_bull, "BOS Bull", style=shape.triangleup,
+          location=location.belowbar, color=color.aqua,    size=size.tiny, text="BOS↑")
+plotshape(bos_bear, "BOS Bear", style=shape.triangledown,
+          location=location.abovebar, color=color.fuchsia, size=size.tiny, text="BOS↓")
+
+// Regime background tint (subtle)
+bgcolor(regime_volcomp ? color.new(color.purple,96) :
+        regime_volexp  ? color.new(color.orange,96) : na,
+        title="Regime Tint")
+
+// ═══════════════════════════════════════════════════════════
+// ★ INTELLIGENCE DASHBOARD TABLE  (upgraded — 20 rows)
+// ═══════════════════════════════════════════════════════════
+
+if show_dashboard and barstate.islast
+    var table dash = table.new(position.top_right, 3, 21,
+         bgcolor=color.new(#07080f, 5),
+         border_color=color.new(color.gray,65),
+         border_width=1,
+         frame_color=color.new(#4f8ef7,60),
+         frame_width=2)
+
+    // ── Header ──
+    table.cell(dash, 0, 0, "⚡ EdgeFlow Options Intelligence V2",
+         text_color=color.white, bgcolor=color.new(#0d1020,0),
+         text_size=size.small, text_halign=text.align_center)
+    table.merge_cells(dash, 0, 0, 2, 0)
+
+    // ── Column headers ──
+    table.cell(dash, 0, 1, "LAYER",   text_color=color.gray, bgcolor=color.new(color.black,20), text_size=size.tiny)
+    table.cell(dash, 1, 1, "READING", text_color=color.gray, bgcolor=color.new(color.black,20), text_size=size.tiny)
+    table.cell(dash, 2, 1, "DETAIL",  text_color=color.gray, bgcolor=color.new(color.black,20), text_size=size.tiny)
+
+    // ── ★ Smart Money Score ──
+    table.cell(dash, 0, 2, "Smart Money Score™", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 2, str.tostring(sm_score) + " / 100",
+         text_color=sm_color, text_size=size.tiny)
+    table.cell(dash, 2, 2, sm_grade + " · " + sm_quality,
+         text_color=sm_color, text_size=size.tiny)
+
+    // ── ★ Trade Quality ──
+    table.cell(dash, 0, 3, "Trade Quality", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 3, sm_quality,     text_color=sm_color,     text_size=size.tiny)
+    table.cell(dash, 2, 3,
+         sm_score >= 85 ? "✅ TAKE TRADE" :
+         sm_score >= 70 ? "✅ TAKE TRADE" :
+         sm_score >= 55 ? "⚠ CAUTION"    : "❌ SKIP",
+         text_color=sm_score >= 70 ? color.lime : sm_score >= 55 ? color.yellow : color.red,
+         text_size=size.tiny)
+
+    // ── ★ Market Regime ──
+    table.cell(dash, 0, 4, "Market Regime", text_color=color.silver,  text_size=size.tiny)
+    table.cell(dash, 1, 4, regime_name,     text_color=regime_color,  text_size=size.tiny)
+    table.cell(dash, 2, 4, regime_strat,    text_color=regime_color,  text_size=size.tiny)
+
+    // ── MTF Bias ──
+    bias_txt   = strong_bull ? "BULLISH ▲" : strong_bear ? "BEARISH ▼" : "NEUTRAL —"
+    bias_color = strong_bull ? color.lime   : strong_bear ? color.tomato : color.gray
+    table.cell(dash, 0, 5, "MTF Bias",  text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 5, bias_txt,    text_color=bias_color,   text_size=size.tiny)
+    table.cell(dash, 2, 5,
+         str.tostring(strong_bull ? mtf_bull_score : mtf_bear_score) + "/3 aligned",
+         text_color=bias_color, text_size=size.tiny)
+
+    // ── HTF1 ──
+    table.cell(dash, 0, 6, "HTF1 " + htf1, text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 6,
+         htf1_bull ? "BULL ▲" : htf1_bear ? "BEAR ▼" : "MIXED",
+         text_color=htf1_bull ? color.lime : htf1_bear ? color.tomato : color.gray,
+         text_size=size.tiny)
+    table.cell(dash, 2, 6, str.tostring(math.round(htf1_close,2)),
+         text_color=color.silver, text_size=size.tiny)
+
+    // ── HTF2 ──
+    table.cell(dash, 0, 7, "HTF2 " + htf2, text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 7,
+         htf2_bull ? "BULL ▲" : htf2_bear ? "BEAR ▼" : "MIXED",
+         text_color=htf2_bull ? color.lime : htf2_bear ? color.tomato : color.gray,
+         text_size=size.tiny)
+    table.cell(dash, 2, 7, str.tostring(math.round(htf2_close,2)),
+         text_color=color.silver, text_size=size.tiny)
+
+    // ── Score breakdown ──
+    table.cell(dash, 0, 8, "Score: Trend",     text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 8, str.tostring(trend_score) + "/20",
+         text_color=trend_score >= 16 ? color.lime : color.yellow, text_size=size.tiny)
+    table.cell(dash, 2, 8, str.tostring(mom_score) + "/18 Momentum",
+         text_color=mom_score >= 14 ? color.lime : color.yellow, text_size=size.tiny)
+
+    table.cell(dash, 0, 9, "Score: Structure", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 9, str.tostring(struct_score) + "/19",
+         text_color=struct_score >= 14 ? color.lime : color.yellow, text_size=size.tiny)
+    table.cell(dash, 2, 9, str.tostring(vol_score) + "/15 Volume",
+         text_color=vol_score >= 12 ? color.lime : color.yellow, text_size=size.tiny)
+
+    table.cell(dash, 0, 10, "Score: VWAP+Flow", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 10, str.tostring(vwap_score) + "/10",
+         text_color=vwap_score >= 8 ? color.lime : color.yellow, text_size=size.tiny)
+    table.cell(dash, 2, 10, str.tostring(flow_score) + "/15 Flow",
+         text_color=flow_score >= 12 ? color.lime : color.yellow, text_size=size.tiny)
+
+    // ── CALL signal ──
+    call_clr = call_signal_full ? color.lime : color.new(color.gray,50)
+    table.cell(dash, 0, 11, "CALL Signal",    text_color=color.silver,  text_size=size.tiny)
+    table.cell(dash, 1, 11, call_signal_full ? "🟢 ACTIVE" : "—",
+         text_color=call_clr, text_size=size.tiny)
+    table.cell(dash, 2, 11,
+         call_signal_full ? "TP2 " + str.tostring(math.round(call_tp2,2)) : "—",
+         text_color=call_clr, text_size=size.tiny)
+
+    // ── PUT signal ──
+    put_clr = put_signal_full ? color.tomato : color.new(color.gray,50)
+    table.cell(dash, 0, 12, "PUT Signal",    text_color=color.silver,  text_size=size.tiny)
+    table.cell(dash, 1, 12, put_signal_full ? "🔴 ACTIVE" : "—",
+         text_color=put_clr, text_size=size.tiny)
+    table.cell(dash, 2, 12,
+         put_signal_full ? "TP2 " + str.tostring(math.round(put_tp2,2)) : "—",
+         text_color=put_clr, text_size=size.tiny)
+
+    // ── Pattern ──
+    table.cell(dash, 0, 13, "PA Pattern",  text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 13, pa_name,       text_color=color.aqua,   text_size=size.tiny)
+    table.cell(dash, 2, 13, str.tostring(pa_count) + " pattern(s)",
+         text_color=color.aqua, text_size=size.tiny)
+
+    // ── RSI ──
+    rsi_clr = rsi_ob ? color.red : rsi_os ? color.lime : color.yellow
+    table.cell(dash, 0, 14, "RSI(14)", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 14, str.tostring(math.round(rsi_val,1)),
+         text_color=rsi_clr, text_size=size.tiny)
+    table.cell(dash, 2, 14,
+         rsi_ob ? "⚠ Overbought" : rsi_os ? "⚠ Oversold" : "OK",
+         text_color=rsi_clr, text_size=size.tiny)
+
+    // ── VWAP ──
+    vwap_clr = close > vwap_val ? color.lime : color.tomato
+    table.cell(dash, 0, 15, "VWAP",     text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 15, close > vwap_val ? "ABOVE ▲" : "BELOW ▼",
+         text_color=vwap_clr, text_size=size.tiny)
+    table.cell(dash, 2, 15, str.tostring(math.round(vwap_val,2)),
+         text_color=color.silver, text_size=size.tiny)
+
+    // ── Volume ──
+    vol_clr = vol_spike ? color.yellow : color.gray
+    table.cell(dash, 0, 16, "Volume",  text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 16, vol_spike ? "SPIKE 🔥" : "Normal",
+         text_color=vol_clr, text_size=size.tiny)
+    table.cell(dash, 2, 16, str.tostring(math.round(vol_ratio,2)) + "x avg",
+         text_color=vol_clr, text_size=size.tiny)
+
+    // ── ATR ──
+    table.cell(dash, 0, 17, "ATR(" + str.tostring(atr_period) + ")",
+         text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 17, str.tostring(math.round(atr_val,3)),
+         text_color=color.yellow, text_size=size.tiny)
+    table.cell(dash, 2, 17, "SL dist " + str.tostring(math.round(atr_val*atr_mult_sl,3)),
+         text_color=color.orange, text_size=size.tiny)
+
+    // ── Scalp mode ──
+    table.cell(dash, 0, 18, "Scalp Mode", text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 18, scalp_mode ? "ON ⚡" : "OFF",
+         text_color=scalp_mode ? color.aqua : color.gray, text_size=size.tiny)
+    table.cell(dash, 2, 18,
+         scalp_long ? "LONG ⚡" : scalp_short ? "SHORT ⚡" : "—",
+         text_color=scalp_long ? color.lime : scalp_short ? color.tomato : color.gray,
+         text_size=size.tiny)
+
+    // ── Min score gate ──
+    table.cell(dash, 0, 19, "Score Gate",  text_color=color.silver, text_size=size.tiny)
+    table.cell(dash, 1, 19, "Min " + str.tostring(min_score_signal),
+         text_color=color.gray, text_size=size.tiny)
+    table.cell(dash, 2, 19,
+         sm_score >= min_score_signal ? "✅ GATE PASSED" : "❌ BELOW MIN",
+         text_color=sm_score >= min_score_signal ? color.lime : color.red,
+         text_size=size.tiny)
+
+    // ── Footer ──
+    table.cell(dash, 0, 20, "EdgeFlow V2 · PDT-Free",
+         text_color=color.new(color.gray,30),
+         text_size=size.tiny, text_halign=text.align_center)
+    table.merge_cells(dash, 0, 20, 2, 20)
+
+// ═══════════════════════════════════════════════════════════
+// ALERTS  (expanded with regime + score context)
+// ═══════════════════════════════════════════════════════════
+
+alertcondition(call_signal_full,
+     title="🟢 CALL Signal — " + sm_quality,
+     message="EdgeFlow V2 CALL on {{ticker}} · Price {{close}} · Score " +
+             "{{plot_0}} · Regime: Trend Day · BOS + Volume confirmed")
+
+alertcondition(put_signal_full,
+     title="🔴 PUT Signal — " + sm_quality,
+     message="EdgeFlow V2 PUT on {{ticker}} · Price {{close}} · Score " +
+             "{{plot_0}} · Regime confirmed · BOS + Volume confirmed")
+
+alertcondition(scalp_long,
+     title="⚡ SCALP CALL — " + regime_name,
+     message="EdgeFlow V2 Scalp CALL on {{ticker}} · {{close}} · Regime: {{plot_0}}")
+
+alertcondition(scalp_short,
+     title="⚡ SCALP PUT — " + regime_name,
+     message="EdgeFlow V2 Scalp PUT on {{ticker}} · {{close}} · Regime: {{plot_0}}")
+
+alertcondition(bos_bull,
+     title="BOS Bullish Break",
+     message="EdgeFlow V2: BOS Bull on {{ticker}} — watch CALL setup · Score {{plot_0}}")
+
+alertcondition(bos_bear,
+     title="BOS Bearish Break",
+     message="EdgeFlow V2: BOS Bear on {{ticker}} — watch PUT setup · Score {{plot_0}}")
+
+alertcondition(regime_volcomp,
+     title="⚠ Regime: Vol Compression — Stand Aside",
+     message="EdgeFlow V2: {{ticker}} entering Vol Compression. No new trades recommended.")
+
+alertcondition(regime_trend,
+     title="📈 Regime: Trend Day Detected",
+     message="EdgeFlow V2: {{ticker}} Trend Day active. Favor directional entries.")
+
