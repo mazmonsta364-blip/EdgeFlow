@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/db/client";
+import { syncLabsLicenseFromWhop } from "@/lib/labs/licenses";
 import { processWhopMembershipEvent } from "@/lib/whop-discord/bridge";
 import { normalizeWhopWebhookPayload } from "@/lib/whop-discord/payload";
 import { verifyWhopWebhookSignature } from "@/lib/whop-discord/signature";
@@ -47,6 +49,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unsupported Whop webhook payload" }, { status: 400 });
   }
 
+  await prisma.whopWebhookEvent.upsert({
+    where: { whopEventId: normalized.eventId },
+    update: { processingStatus: "PENDING" },
+    create: {
+      whopEventId: normalized.eventId,
+      type: normalized.eventType,
+      processingStatus: "PENDING",
+      rawPayload: payload as Prisma.InputJsonValue,
+    },
+  });
+
   const signatureTimestamp = headers.webhookTimestamp ? new Date(Number(headers.webhookTimestamp) * 1000) : undefined;
   const audit = await prisma.whopWebhookAudit
     .create({
@@ -73,8 +86,30 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const result = await processWhopMembershipEvent(normalized);
-    return NextResponse.json({ received: true, ...result });
+    const [discordResult, labsResult] = await Promise.allSettled([
+      processWhopMembershipEvent(normalized),
+      syncLabsLicenseFromWhop({
+        eventType: normalized.eventType,
+        membershipId: normalized.membershipId,
+        email: normalized.whopUserEmail,
+        whopProductId: normalized.productId,
+        expiresAt: normalized.renewalPeriodEnd ?? null,
+      }),
+    ]);
+
+    const labsFailed = labsResult.status === "rejected";
+    if (labsFailed) throw labsResult.reason;
+
+    await prisma.whopWebhookEvent.update({
+      where: { whopEventId: normalized.eventId },
+      data: { processingStatus: "PROCESSED", processedAt: new Date() },
+    });
+
+    return NextResponse.json({
+      received: true,
+      discord: discordResult.status === "fulfilled" ? discordResult.value : { processed: false, error: String(discordResult.reason) },
+      labs: labsResult.value,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await prisma.whopWebhookAudit.update({
@@ -84,6 +119,10 @@ export async function POST(req: NextRequest) {
         processedAt: new Date(),
         errorMessage: message,
       },
+    });
+    await prisma.whopWebhookEvent.update({
+      where: { whopEventId: normalized.eventId },
+      data: { processingStatus: "FAILED", failureReason: message },
     });
     return NextResponse.json({ received: true, processed: false, error: message }, { status: 500 });
   }

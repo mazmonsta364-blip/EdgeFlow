@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="Mark Green illustrated portrait">
+  <rect width="160" height="160" rx="18" fill="#111827"/>
+  <path d="M39 121c9-27 73-27 82 0" fill="none" stroke="#D85B5B" stroke-width="5" stroke-linecap="round"/>
+  <path d="M53 70c2-29 53-29 56 0 2 25-11 45-28 45S51 95 53 70Z" fill="#0B1020" stroke="#DDE7F5" stroke-width="4"/>
+  <path d="M55 63c9-20 45-22 53 1M62 56c10-8 29-9 40 0" fill="none" stroke="#D85B5B" stroke-width="4" stroke-linecap="round"/>
+  <path d="M67 82h.5M94 82h.5M70 99c8 5 16 5 22 0" fill="none" stroke="#DDE7F5" stroke-width="4" stroke-linecap="round"/>
+  <text x="80" y="145" text-anchor="middle" fill="#DDE7F5" font-family="Georgia,serif" font-size="22" font-weight="700">MG</text>
+</svg>

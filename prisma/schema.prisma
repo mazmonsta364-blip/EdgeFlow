@@ -104,6 +104,8 @@ model User {
   traderDNA             TraderDNA?
   webhookTokens         WebhookToken[]
   notifications         Notification[]
+  notificationPreferences Json?              @default("{}")
+  pushSubscriptions    PushSubscription[]
   brokerAccounts        BrokerAccount[]
   riskConfig            TraderRiskConfig?
   betaApplication       BetaApplication?
@@ -123,6 +125,20 @@ model User {
   discordIdentity       DiscordIdentity?
   whopMemberships       WhopMembership[]
   discordConnectStates  DiscordConnectState[]
+  academyEnrollment     AcademyEnrollment?
+  lessonProgress        LessonProgress[]
+  quizAttempts          QuizAttempt[]
+  exerciseSubmissions   ExerciseSubmission[]
+  placementAttempts     PlacementAttempt[]
+  discussionPosts       DiscussionPost[]
+  discussionReplies     DiscussionReply[]
+  postVotes             DiscussionVote[]
+  stripeCustomerId      String?                   @unique
+  addOnSubscriptions    UserAddOnSubscription[]
+  watchlistItems        MarketMoverWatchlist[]
+  alertRules            MarketMoverAlertRule[]
+  alertEvents           MarketMoverAlertEvent[]
+  labsLicenses          LabsLicense[]
 
   @@index([email])
   @@map("users")
@@ -498,6 +514,20 @@ enum SignalEventType {
   KILL_SWITCH_DISENGAGED
 }
 
+model IVObservation {
+  id             String   @id @default(cuid())
+  ticker         String
+  iv             Float
+  observedAt     DateTime @default(now())
+  sessionDate    DateTime @db.Date
+  expiration     String
+  environment    String
+  method         String   @default("ATM_CALL_30D_V1")
+
+  @@unique([ticker, sessionDate, environment, method])
+  @@index([ticker, environment, method, observedAt])
+}
+
 model WebhookToken {
   id        String    @id @default(uuid())
   createdAt DateTime  @default(now())
@@ -565,6 +595,9 @@ model Signal {
   notifications           Notification[]
   events                  SignalEvent[]
   spreadRecommendations   SpreadRecommendation[]
+  notificationStatus      String?                  @default("PENDING")
+  feedPublishedAt         DateTime?
+  firstViewedAt           DateTime?
 
   @@index([traderId])
   @@index([ticker])
@@ -617,6 +650,12 @@ model ContractRecommendation {
   breakEven         Float?
   expectedMove      Float?
   probabilityProfit Int?
+  tier              String?
+  reasoning         Json?
+  mid               Float?
+  selectorScore     Int?
+  liquidityOk       Boolean?
+  warnings          Json?
   signal            Signal           @relation(fields: [signalId], references: [id], onDelete: Cascade)
   executions        TradeExecution[]
 
@@ -697,6 +736,8 @@ model TradeExecution {
   exitTime                 DateTime?
   pnl                      Float?
   pnlPct                   Float?
+  replayViewed             Boolean                 @default(false)
+  replayViewedAt           DateTime?
   exitReason               SignalStatus?
   status                   ExecutionStatus         @default(OPEN)
   plannedEntry             Float?
@@ -841,19 +882,27 @@ model MarketIntelligence {
 
 model MarketSnapshot {
   id              String   @id @default(uuid())
-  signalId        String   @unique
+  signalId        String?  @unique
   createdAt       DateTime @default(now())
+  capturedAt      DateTime @default(now())
   spyPrice        Float?
   qqqPrice        Float?
   iwmPrice        Float?
   vix             Float?
+  vixLevel        Float?
+  vixIvr          Float?
   dxy             Float?
   tenYear         Float?
   oil             Float?
   breadth         Float?
+  breadthScore    Int?
+  marketRegime    String?
+  putCallRatio    Float?
   putCallRatioSpx Float?
-  signal          Signal   @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  data            Json?    @default("{}")
+  signal          Signal?  @relation(fields: [signalId], references: [id], onDelete: Cascade)
 
+  @@index([capturedAt])
   @@map("market_snapshots")
 }
 
@@ -874,21 +923,41 @@ enum NotificationStatus {
 model Notification {
   id          String              @id @default(uuid())
   createdAt   DateTime            @default(now())
-  signalId    String
+  signalId    String?
   traderId    String
   channel     NotificationChannel
   status      NotificationStatus  @default(QUEUED)
+  title       String?
+  body        String?
+  data        Json?
+  isRead      Boolean             @default(false)
   sentAt      DateTime?
   deliveredAt DateTime?
   failedAt    DateTime?
   errorReason String?
-  signal      Signal              @relation(fields: [signalId], references: [id], onDelete: Cascade)
+  signal      Signal?             @relation(fields: [signalId], references: [id], onDelete: Cascade)
   trader      User                @relation(fields: [traderId], references: [id])
 
   @@index([signalId])
   @@index([traderId])
   @@index([status])
   @@map("notifications")
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dhKey String
+  authKey   String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 model HistoricalAnalog {
@@ -1161,6 +1230,202 @@ model MarketMoverSnapshot {
   @@index([ticker])
   @@index([date])
   @@map("market_mover_snapshots")
+}
+
+model AddOnProduct {
+  id                String                  @id @default(cuid())
+  slug              String                  @unique
+  name              String
+  description       String
+  stripePriceId     String
+  stripePriceIdTest String?
+  priceMonthly      Int
+  isActive          Boolean                 @default(true)
+  features          Json
+  subscriptions     UserAddOnSubscription[]
+
+  @@map("add_on_products")
+}
+
+model UserAddOnSubscription {
+  id                   String       @id @default(cuid())
+  userId               String
+  productId            String
+  stripeSubscriptionId String       @unique
+  stripeCustomerId     String
+  status               String
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  cancelAtPeriodEnd    Boolean      @default(false)
+  gracePeriodEnd       DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product              AddOnProduct @relation(fields: [productId], references: [id])
+
+  @@index([userId])
+  @@index([stripeSubscriptionId])
+  @@index([status])
+  @@map("user_add_on_subscriptions")
+}
+
+model StripeWebhookEvent {
+  id               String    @id @default(cuid())
+  stripeEventId    String    @unique
+  type             String
+  processingStatus String    @default("PENDING")
+  processedAt      DateTime?
+  failedAt         DateTime?
+  failureReason    String?
+  retryCount       Int       @default(0)
+  rawPayload       Json
+  createdAt        DateTime  @default(now())
+
+  @@index([stripeEventId])
+  @@index([processingStatus])
+  @@index([type])
+  @@map("stripe_webhook_events")
+}
+
+model MarketMoverSignal {
+  id              String   @id @default(cuid())
+  ticker          String
+  direction       String
+  overallScore    Int
+  sourceBreakdown Json
+  signalType      String
+  confidence      String
+  dataWindowDays  Int      @default(7)
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  metadata        Json?
+
+  @@index([ticker, createdAt])
+  @@index([overallScore])
+  @@index([createdAt])
+  @@map("market_mover_signals")
+}
+
+model MarketMoverWatchlist {
+  id      String   @id @default(cuid())
+  userId  String
+  ticker  String
+  addedAt DateTime @default(now())
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, ticker])
+  @@index([userId])
+  @@map("market_mover_watchlist")
+}
+
+model MarketMoverAlertRule {
+  id          String                  @id @default(cuid())
+  userId      String
+  ticker      String
+  condition   String
+  threshold   Int?
+  isActive    Boolean                 @default(true)
+  cooldownMin Int                     @default(240)
+  lastFiredAt DateTime?
+  createdAt   DateTime                @default(now())
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events      MarketMoverAlertEvent[]
+
+  @@index([userId])
+  @@index([ticker, isActive])
+  @@map("market_mover_alert_rules")
+}
+
+model MarketMoverAlertEvent {
+  id          String               @id @default(cuid())
+  ruleId      String
+  userId      String
+  ticker      String
+  triggeredAt DateTime             @default(now())
+  signalScore Int?
+  direction   String?
+  delivered   Boolean              @default(false)
+  rule        MarketMoverAlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId])
+  @@index([userId, triggeredAt])
+  @@map("market_mover_alert_events")
+}
+
+model LabsProduct {
+  id            String         @id @default(cuid())
+  slug          String         @unique
+  name          String
+  description   String
+  category      String
+  tier          String
+  pricingModel  String
+  priceOnetime  Int?
+  priceMonthly  Int?
+  whopProductId String?
+  stripePriceId String?
+  isActive      Boolean        @default(true)
+  isFeatured    Boolean        @default(false)
+  sortOrder     Int            @default(0)
+  features      Json
+  platforms     Json
+  metadata      Json?
+  licenses      LabsLicense[]
+  downloads     LabsDownload[]
+
+  @@map("labs_products")
+}
+
+model LabsLicense {
+  id          String      @id @default(cuid())
+  userId      String
+  productId   String
+  source      String
+  status      String
+  expiresAt   DateTime?
+  whopOrderId String?
+  stripeSubId String?
+  grantedAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product     LabsProduct @relation(fields: [productId], references: [id])
+
+  @@unique([userId, productId])
+  @@index([userId])
+  @@index([status])
+  @@map("labs_licenses")
+}
+
+model LabsDownload {
+  id        String      @id @default(cuid())
+  userId    String
+  productId String
+  fileSlug  String
+  version   String      @default("1.0.0")
+  ip        String?
+  userAgent String?
+  createdAt DateTime    @default(now())
+  product   LabsProduct @relation(fields: [productId], references: [id])
+
+  @@index([userId, productId])
+  @@index([createdAt])
+  @@map("labs_downloads")
+}
+
+model WhopWebhookEvent {
+  id               String    @id @default(cuid())
+  whopEventId      String    @unique
+  type             String
+  processingStatus String    @default("PENDING")
+  processedAt      DateTime?
+  failureReason    String?
+  rawPayload       Json
+  createdAt        DateTime  @default(now())
+
+  @@index([whopEventId])
+  @@index([processingStatus])
+  @@map("whop_webhook_events")
 }
 
 model BubbleSnapshot {
@@ -2549,3 +2814,459 @@ model MoneyAssumptions {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+
+// ===========================================================================
+// EdgeFlow Trading Academy schema
+// ===========================================================================
+
+// ===========================================================================
+// EdgeFlow Trading Academy™ — Prisma Schema
+//
+// Append to prisma/schema.prisma. Add to User model:
+//   academyEnrollment    AcademyEnrollment?
+//   lessonProgress       LessonProgress[]
+//   quizAttempts         QuizAttempt[]
+//   exerciseSubmissions  ExerciseSubmission[]
+//   placementAttempts    PlacementAttempt[]
+//   discussionPosts      DiscussionPost[]
+//   discussionReplies    DiscussionReply[]
+//   postVotes            DiscussionVote[]
+//
+// DESIGN DECISIONS
+//
+// Open enrollment with placement routing:
+//   All schools are visible. A placement test scores the user and sets their
+//   recommended entry point. They can override it. No content is locked.
+//
+// Every lesson has a platform action:
+//   LessonPlatformAction links a lesson to a specific tool (AI Coach, Trade
+//   Planner, Mental Edge, Options Planner, Tax Wallet) with a deeplink and
+//   a required completion check. This is the differentiator — not just a
+//   video library.
+//
+// Community is lesson-scoped:
+//   DiscussionThread is attached to a lesson. General school-level channels
+//   use a schoolId. Both share the same post/reply/vote model.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum SchoolSlug {
+  FOUNDATIONS
+  OPTIONS_TRADING
+  FUTURES_TRADING
+  TRADE_EXECUTION
+  MENTAL_EDGE
+  PROFESSIONAL_BUSINESS
+}
+
+enum LessonStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum ExerciseType {
+  AI_COACH_ACTION      // Open AI Coach and complete a specific task
+  TRADE_PLANNER        // Build a trade plan meeting criteria
+  PAPER_TRADE          // Execute a paper trade on the platform
+  MENTAL_EDGE_REVIEW   // Review Mental Edge metrics after a session
+  OPTIONS_PLANNER      // Structure a specific options position
+  TAX_WALLET_ACTION    // Tax Wallet task (estimate, categorize, etc.)
+  QUIZ                 // In-lesson knowledge check
+  REFLECTION           // Free-write reflection, manually reviewed
+  MARKET_ANALYSIS      // Chart markup or analysis submission
+}
+
+enum PlacementLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  PROFESSIONAL
+}
+
+enum ThreadScope {
+  LESSON   // Attached to a specific lesson
+  SCHOOL   // General school-level channel
+  GLOBAL   // Academy-wide discussion (announcements, etc.)
+}
+
+// ---------------------------------------------------------------------------
+// Curriculum (content-side, seeded not user-created)
+// ---------------------------------------------------------------------------
+
+model AcademySchool {
+  id          String     @id @default(cuid())
+  slug        SchoolSlug @unique
+  title       String
+  tagline     String
+  description String
+  sortOrder   Int
+  isPublished Boolean    @default(false)
+  iconName    String?    // maps to a Lucide icon name
+  colorToken  String?    // luxury fintech color token for the school card
+
+  modules  AcademyModule[]
+  threads  DiscussionThread[]
+
+  @@index([sortOrder])
+}
+
+model AcademyModule {
+  id                   String @id @default(cuid())
+  schoolId             String
+  title                String
+  description          String?
+  sortOrder            Int
+  isPublished          Boolean @default(false)
+  prerequisiteModuleId String?
+
+  school             AcademySchool   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  lessons            AcademyLesson[]
+  prerequisiteModule AcademyModule?  @relation("ModulePrerequisite", fields: [prerequisiteModuleId], references: [id])
+  dependentModules   AcademyModule[] @relation("ModulePrerequisite")
+
+  @@index([schoolId, sortOrder])
+}
+
+model AcademyLesson {
+  id          String @id @default(cuid())
+  moduleId    String
+  slug        String @unique
+  title       String
+  description String?
+  sortOrder   Int
+  isPublished Boolean @default(false)
+  isCapstone  Boolean @default(false)
+  reviewApproved Boolean @default(false)
+
+  // Content
+  videoUrl        String?   // Montage-hosted video URL
+  videoDuration   Int?      // seconds
+  transcriptUrl   String?   // VTT/SRT for captions
+  readingContent  String?   // MDX or markdown for text-only lessons
+  estimatedMinutes Int?
+
+  // Tagging — used by placement engine to route users
+  // e.g. ["greeks", "delta", "theta", "options-basics"]
+  conceptTags  String[]
+  difficultyLevel Int @default(1) // 1–5
+
+  module          AcademyModule          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  platformActions LessonPlatformAction[]
+  quizQuestions   QuizQuestion[]
+  progress        LessonProgress[]
+  threads         DiscussionThread[]
+  placementItems  PlacementQuestionLesson[]
+
+  @@index([moduleId, sortOrder])
+  @@index([conceptTags])
+}
+
+model GlossaryTerm {
+  id           String       @id @default(cuid())
+  term         String       @unique
+  slug         String       @unique
+  definition   String       @db.Text
+  extendedDef  String?      @db.Text
+  relatedSlugs String[]
+  lessonSlugs  String[]
+  schoolSlugs  SchoolSlug[]
+  sortLetter   String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([slug])
+  @@index([sortLetter])
+}
+
+/**
+ * The core differentiator: links a lesson to a platform action.
+ * After watching the video, the user is prompted to complete this action
+ * before the lesson is marked complete.
+ *
+ * Example:
+ *   Lesson: "Support & Resistance"
+ *   Action: type = AI_COACH_ACTION
+ *           toolRoute = "/terminal/coach"
+ *           prompt = "Open AI Coach and identify 3 key S/R levels on SPY"
+ *           requiredForCompletion = true
+ */
+model LessonPlatformAction {
+  id          String       @id @default(cuid())
+  lessonId    String
+  type        ExerciseType
+  sortOrder   Int          @default(0)
+
+  title       String
+  description String
+  toolRoute   String       // Deep link to the platform tool
+  toolContext Json?        // Pre-filled context passed to the tool
+
+  // If true, the user must mark this done before the lesson completes.
+  requiredForCompletion Boolean @default(true)
+
+  lesson      AcademyLesson       @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  submissions ExerciseSubmission[]
+
+  @@index([lessonId, sortOrder])
+}
+
+// ---------------------------------------------------------------------------
+// Quiz system
+// ---------------------------------------------------------------------------
+
+model QuizQuestion {
+  id       String @id @default(cuid())
+  lessonId String
+  sortOrder Int   @default(0)
+
+  question    String
+  explanation String?    // Shown after answering
+  options     Json       // [{ id: string, text: string }]
+  correctIds  String[]   // One or more correct option IDs (supports multi-select)
+  points      Int        @default(1)
+
+  lesson  AcademyLesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  answers QuizAttemptAnswer[]
+
+  @@index([lessonId, sortOrder])
+}
+
+model QuizAttempt {
+  id       String   @id @default(cuid())
+  userId   String
+  lessonId String
+  score    Int      // 0–100
+  passed   Boolean
+  timeSecs Int?
+  createdAt DateTime @default(now())
+
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers QuizAttemptAnswer[]
+
+  @@index([userId, lessonId])
+}
+
+model QuizAttemptAnswer {
+  id          String @id @default(cuid())
+  attemptId   String
+  questionId  String
+  selectedIds String[]
+  isCorrect   Boolean
+
+  attempt  QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// Exercise submissions (platform action completions)
+// ---------------------------------------------------------------------------
+
+model ExerciseSubmission {
+  id       String   @id @default(cuid())
+  userId   String
+  actionId String
+  completedAt DateTime @default(now())
+
+  // What they did in the tool — stored so it can be reviewed later
+  // and so the AI Coach can reference it in future sessions.
+  submissionData Json?
+  notes          String?
+
+  user   User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action LessonPlatformAction @relation(fields: [actionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, actionId])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Placement test
+// ---------------------------------------------------------------------------
+
+/**
+ * The placement test is a set of questions drawn from across the curriculum.
+ * Each question is tagged to a school and concept level. The score on each
+ * school's questions determines the recommended entry point.
+ *
+ * PlacementQuestion is seeded content. PlacementAttempt is per-user.
+ */
+model PlacementQuestion {
+  id        String     @id @default(cuid())
+  schoolSlug SchoolSlug
+  question  String
+  options   Json       // [{ id: string, text: string }]
+  correctId String
+  explanation String?
+  weight    Int        @default(1) // Higher weight = more diagnostic value
+  sortOrder Int        @default(0)
+
+  answers  PlacementAnswer[]
+  lessons  PlacementQuestionLesson[] // Which lessons this question gates
+
+  @@index([schoolSlug])
+}
+
+// Links a placement question to the lesson it routes to on failure
+model PlacementQuestionLesson {
+  questionId String
+  lessonId   String
+
+  question PlacementQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  lesson   AcademyLesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, lessonId])
+}
+
+model PlacementAttempt {
+  id          String         @id @default(cuid())
+  userId      String         @unique // One active placement per user
+  completedAt DateTime       @default(now())
+  level       PlacementLevel
+
+  // Per-school scores, 0–100
+  schoolScores Json // { FOUNDATIONS: 82, OPTIONS_TRADING: 45, ... }
+
+  // The recommended learning path — ordered list of lesson IDs
+  recommendedPath Json // string[]
+
+  // Whether the user accepted or overrode the recommendation
+  pathAccepted Boolean @default(false)
+  pathOverride Json?   // Custom path if they declined the recommendation
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers PlacementAnswer[]
+}
+
+model PlacementAnswer {
+  id         String @id @default(cuid())
+  attemptId  String
+  questionId String
+  selectedId String
+  isCorrect  Boolean
+
+  attempt  PlacementAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question PlacementQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// User progress
+// ---------------------------------------------------------------------------
+
+model AcademyEnrollment {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  enrolledAt DateTime @default(now())
+
+  // Stats — denormalized for fast dashboard rendering
+  totalLessonsCompleted Int     @default(0)
+  totalMinutesWatched   Int     @default(0)
+  currentStreak         Int     @default(0)
+  longestStreak         Int     @default(0)
+  lastActivityAt        DateTime?
+
+  // Active learning path (set by placement or user choice)
+  activePath   Json?   // [{ lessonId, schoolSlug, completed }]
+  currentLessonId String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LessonProgress {
+  id       String      @id @default(cuid())
+  userId   String
+  lessonId String
+  status   LessonStatus @default(NOT_STARTED)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  videoWatchedSeconds Int     @default(0)
+  videoDuration       Int?    // cached from lesson for fast % calc
+  lastQuizScore       Int?    // 0–100
+  actionsCompleted    String[] // IDs of LessonPlatformActions marked done
+
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson AcademyLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([userId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Community — lesson and school-level discussion
+// ---------------------------------------------------------------------------
+
+model DiscussionThread {
+  id       String      @id @default(cuid())
+  scope    ThreadScope
+  lessonId String?
+  schoolId String?
+  title    String
+  isPinned Boolean     @default(false)
+  isLocked Boolean     @default(false)
+  createdAt DateTime   @default(now())
+
+  lesson AcademyLesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  school AcademySchool? @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  posts  DiscussionPost[]
+
+  @@index([lessonId])
+  @@index([schoolId])
+  @@index([scope, createdAt])
+}
+
+model DiscussionPost {
+  id        String   @id @default(cuid())
+  threadId  String
+  userId    String
+  body      String   @db.Text
+  isPinned  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime? // soft delete
+
+  thread  DiscussionThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replies DiscussionReply[]
+  votes   DiscussionVote[]
+
+  @@index([threadId, createdAt])
+  @@index([userId])
+}
+
+model DiscussionReply {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  post  DiscussionPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  votes DiscussionVote[]
+
+  @@index([postId, createdAt])
+}
+
+model DiscussionVote {
+  id     String @id @default(cuid())
+  userId String
+  postId String?
+  replyId String?
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post  DiscussionPost?  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reply DiscussionReply? @relation(fields: [replyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, replyId])
+}
+
+

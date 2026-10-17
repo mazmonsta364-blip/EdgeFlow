@@ -1,4 +1,3 @@
-import { prisma as defaultPrisma } from "@/lib/db/client";
 import { normalizeWhopWebhookPayload } from "./payload";
 import { processWhopMembershipEvent } from "./bridge";
 import { listWhopMembershipsFromApi } from "./whop-api";
@@ -14,7 +13,7 @@ function syntheticEventType(status: string | undefined) {
 }
 
 export async function reconcileWhopMemberships(options: { prisma?: PrismaLike; memberships?: unknown[]; roleApi?: any } = {}) {
-  const db = options.prisma ?? defaultPrisma;
+  const db = options.prisma ?? (await import("@/lib/db/client")).prisma;
   const memberships = options.memberships ?? (await listWhopMembershipsFromApi());
   const summary = { scanned: memberships.length, processed: 0, ignored: 0, failed: 0 };
 

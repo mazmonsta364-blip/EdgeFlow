@@ -1,5 +1,4 @@
 import type { PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma } from "@/lib/db/client";
 import { assertDiscordRoleConfig, roleForWhopProduct, whopWebhookEvents } from "./config";
 import { grantDiscordRole, revokeDiscordRole } from "./discord";
 import { type NormalizedWhopMembership, type WhopMembershipStatus, whopAccessShouldBeActive } from "./payload";
@@ -45,7 +44,7 @@ export async function processWhopMembershipEvent(
   normalized: NormalizedWhopMembership,
   options: { prisma?: PrismaLike; roleApi?: RoleApi } = {},
 ) {
-  const db = options.prisma ?? defaultPrisma;
+  const db = options.prisma ?? (await import("@/lib/db/client")).prisma;
   const roleApi = options.roleApi ?? defaultRoleApi;
   const role = roleForWhopProduct(normalized.productTitle, normalized.productId);
 
@@ -176,7 +175,7 @@ export async function processWhopMembershipEvent(
 }
 
 export async function applyPendingMembershipRolesForUser(userId: string, options: { prisma?: PrismaLike; roleApi?: RoleApi } = {}) {
-  const db = options.prisma ?? defaultPrisma;
+  const db = options.prisma ?? (await import("@/lib/db/client")).prisma;
   const roleApi = options.roleApi ?? defaultRoleApi;
   const identity = await db.discordIdentity.findUnique({ where: { userId } });
   if (!identity) return { applied: 0 };

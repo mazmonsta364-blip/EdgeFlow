@@ -6,12 +6,15 @@ import { usePaperPositions } from "@/hooks/usePaperPositions";
 import { EmptyState, formatMoney, formatPct, Panel, SecondaryButton, StatusPill } from "./edgeflow-ui";
 import TradeFixerPanel from "./TradeFixerPanel";
 
-export default function PaperPositionMonitor({ symbols = ["SPY", "QQQ", "NVDA"] }) {
+export default function PaperPositionMonitor({ symbols = ["SPY", "QQQ", "NVDA"], onCloseComplete }) {
   const [watchlist, setWatchlist] = useState(symbols.join(","));
   const [expandedFixer, setExpandedFixer] = useState(null);
   const symbolList = useMemo(() => watchlist.split(",").map(item => item.trim().toUpperCase()).filter(Boolean), [watchlist]);
   const quotes = useLiveQuotes(symbolList);
-  const positions = usePaperPositions({ liveQuotes: quotes.quotes });
+  const positions = usePaperPositions({
+    liveQuotes: quotes.quotes,
+    onAutoClose: onCloseComplete,
+  });
   const stream = quoteStreamStatusDisplay(quotes.streamStatus);
 
   return (

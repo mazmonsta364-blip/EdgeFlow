@@ -1,0 +1,449 @@
+// ===========================================================================
+// EdgeFlow Trading Academy™ — Prisma Schema
+//
+// Append to prisma/schema.prisma. Add to User model:
+//   academyEnrollment    AcademyEnrollment?
+//   lessonProgress       LessonProgress[]
+//   quizAttempts         QuizAttempt[]
+//   exerciseSubmissions  ExerciseSubmission[]
+//   placementAttempts    PlacementAttempt[]
+//   discussionPosts      DiscussionPost[]
+//   discussionReplies    DiscussionReply[]
+//   postVotes            DiscussionVote[]
+//
+// DESIGN DECISIONS
+//
+// Open enrollment with placement routing:
+//   All schools are visible. A placement test scores the user and sets their
+//   recommended entry point. They can override it. No content is locked.
+//
+// Every lesson has a platform action:
+//   LessonPlatformAction links a lesson to a specific tool (AI Coach, Trade
+//   Planner, Mental Edge, Options Planner, Tax Wallet) with a deeplink and
+//   a required completion check. This is the differentiator — not just a
+//   video library.
+//
+// Community is lesson-scoped:
+//   DiscussionThread is attached to a lesson. General school-level channels
+//   use a schoolId. Both share the same post/reply/vote model.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum SchoolSlug {
+  FOUNDATIONS
+  OPTIONS_TRADING
+  FUTURES_TRADING
+  TRADE_EXECUTION
+  MENTAL_EDGE
+  PROFESSIONAL_BUSINESS
+}
+
+enum LessonStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum ExerciseType {
+  AI_COACH_ACTION      // Open AI Coach and complete a specific task
+  TRADE_PLANNER        // Build a trade plan meeting criteria
+  PAPER_TRADE          // Execute a paper trade on the platform
+  MENTAL_EDGE_REVIEW   // Review Mental Edge metrics after a session
+  OPTIONS_PLANNER      // Structure a specific options position
+  TAX_WALLET_ACTION    // Tax Wallet task (estimate, categorize, etc.)
+  QUIZ                 // In-lesson knowledge check
+  REFLECTION           // Free-write reflection, manually reviewed
+  MARKET_ANALYSIS      // Chart markup or analysis submission
+}
+
+enum PlacementLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  PROFESSIONAL
+}
+
+enum ThreadScope {
+  LESSON   // Attached to a specific lesson
+  SCHOOL   // General school-level channel
+  GLOBAL   // Academy-wide discussion (announcements, etc.)
+}
+
+// ---------------------------------------------------------------------------
+// Curriculum (content-side, seeded not user-created)
+// ---------------------------------------------------------------------------
+
+model AcademySchool {
+  id          String     @id @default(cuid())
+  slug        SchoolSlug @unique
+  title       String
+  tagline     String
+  description String
+  sortOrder   Int
+  isPublished Boolean    @default(false)
+  iconName    String?    // maps to a Lucide icon name
+  colorToken  String?    // luxury fintech color token for the school card
+
+  modules  AcademyModule[]
+  threads  DiscussionThread[]
+
+  @@index([sortOrder])
+}
+
+model AcademyModule {
+  id                   String @id @default(cuid())
+  schoolId             String
+  title                String
+  description          String?
+  sortOrder            Int
+  isPublished          Boolean @default(false)
+  prerequisiteModuleId String?
+
+  school             AcademySchool   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  lessons            AcademyLesson[]
+  prerequisiteModule AcademyModule?  @relation("ModulePrerequisite", fields: [prerequisiteModuleId], references: [id])
+  dependentModules   AcademyModule[] @relation("ModulePrerequisite")
+
+  @@index([schoolId, sortOrder])
+}
+
+model AcademyLesson {
+  id          String @id @default(cuid())
+  moduleId    String
+  slug        String @unique
+  title       String
+  description String?
+  sortOrder   Int
+  isPublished Boolean @default(false)
+  isCapstone  Boolean @default(false)
+  reviewApproved Boolean @default(false)
+
+  // Content
+  videoUrl        String?   // Montage-hosted video URL
+  videoDuration   Int?      // seconds
+  transcriptUrl   String?   // VTT/SRT for captions
+  readingContent  String?   // MDX or markdown for text-only lessons
+  estimatedMinutes Int?
+
+  // Tagging — used by placement engine to route users
+  // e.g. ["greeks", "delta", "theta", "options-basics"]
+  conceptTags  String[]
+  difficultyLevel Int @default(1) // 1–5
+
+  module          AcademyModule          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  platformActions LessonPlatformAction[]
+  quizQuestions   QuizQuestion[]
+  progress        LessonProgress[]
+  threads         DiscussionThread[]
+  placementItems  PlacementQuestionLesson[]
+
+  @@index([moduleId, sortOrder])
+  @@index([conceptTags])
+}
+
+model GlossaryTerm {
+  id           String       @id @default(cuid())
+  term         String       @unique
+  slug         String       @unique
+  definition   String       @db.Text
+  extendedDef  String?      @db.Text
+  relatedSlugs String[]
+  lessonSlugs  String[]
+  schoolSlugs  SchoolSlug[]
+  sortLetter   String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([slug])
+  @@index([sortLetter])
+}
+
+/**
+ * The core differentiator: links a lesson to a platform action.
+ * After watching the video, the user is prompted to complete this action
+ * before the lesson is marked complete.
+ *
+ * Example:
+ *   Lesson: "Support & Resistance"
+ *   Action: type = AI_COACH_ACTION
+ *           toolRoute = "/terminal/coach"
+ *           prompt = "Open AI Coach and identify 3 key S/R levels on SPY"
+ *           requiredForCompletion = true
+ */
+model LessonPlatformAction {
+  id          String       @id @default(cuid())
+  lessonId    String
+  type        ExerciseType
+  sortOrder   Int          @default(0)
+
+  title       String
+  description String
+  toolRoute   String       // Deep link to the platform tool
+  toolContext Json?        // Pre-filled context passed to the tool
+
+  // If true, the user must mark this done before the lesson completes.
+  requiredForCompletion Boolean @default(true)
+
+  lesson      AcademyLesson       @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  submissions ExerciseSubmission[]
+
+  @@index([lessonId, sortOrder])
+}
+
+// ---------------------------------------------------------------------------
+// Quiz system
+// ---------------------------------------------------------------------------
+
+model QuizQuestion {
+  id       String @id @default(cuid())
+  lessonId String
+  sortOrder Int   @default(0)
+
+  question    String
+  explanation String?    // Shown after answering
+  options     Json       // [{ id: string, text: string }]
+  correctIds  String[]   // One or more correct option IDs (supports multi-select)
+  points      Int        @default(1)
+
+  lesson  AcademyLesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  answers QuizAttemptAnswer[]
+
+  @@index([lessonId, sortOrder])
+}
+
+model QuizAttempt {
+  id       String   @id @default(cuid())
+  userId   String
+  lessonId String
+  score    Int      // 0–100
+  passed   Boolean
+  timeSecs Int?
+  createdAt DateTime @default(now())
+
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers QuizAttemptAnswer[]
+
+  @@index([userId, lessonId])
+}
+
+model QuizAttemptAnswer {
+  id          String @id @default(cuid())
+  attemptId   String
+  questionId  String
+  selectedIds String[]
+  isCorrect   Boolean
+
+  attempt  QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// Exercise submissions (platform action completions)
+// ---------------------------------------------------------------------------
+
+model ExerciseSubmission {
+  id       String   @id @default(cuid())
+  userId   String
+  actionId String
+  completedAt DateTime @default(now())
+
+  // What they did in the tool — stored so it can be reviewed later
+  // and so the AI Coach can reference it in future sessions.
+  submissionData Json?
+  notes          String?
+
+  user   User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action LessonPlatformAction @relation(fields: [actionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, actionId])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Placement test
+// ---------------------------------------------------------------------------
+
+/**
+ * The placement test is a set of questions drawn from across the curriculum.
+ * Each question is tagged to a school and concept level. The score on each
+ * school's questions determines the recommended entry point.
+ *
+ * PlacementQuestion is seeded content. PlacementAttempt is per-user.
+ */
+model PlacementQuestion {
+  id        String     @id @default(cuid())
+  schoolSlug SchoolSlug
+  question  String
+  options   Json       // [{ id: string, text: string }]
+  correctId String
+  explanation String?
+  weight    Int        @default(1) // Higher weight = more diagnostic value
+  sortOrder Int        @default(0)
+
+  answers  PlacementAnswer[]
+  lessons  PlacementQuestionLesson[] // Which lessons this question gates
+
+  @@index([schoolSlug])
+}
+
+// Links a placement question to the lesson it routes to on failure
+model PlacementQuestionLesson {
+  questionId String
+  lessonId   String
+
+  question PlacementQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  lesson   AcademyLesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, lessonId])
+}
+
+model PlacementAttempt {
+  id          String         @id @default(cuid())
+  userId      String         @unique // One active placement per user
+  completedAt DateTime       @default(now())
+  level       PlacementLevel
+
+  // Per-school scores, 0–100
+  schoolScores Json // { FOUNDATIONS: 82, OPTIONS_TRADING: 45, ... }
+
+  // The recommended learning path — ordered list of lesson IDs
+  recommendedPath Json // string[]
+
+  // Whether the user accepted or overrode the recommendation
+  pathAccepted Boolean @default(false)
+  pathOverride Json?   // Custom path if they declined the recommendation
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers PlacementAnswer[]
+}
+
+model PlacementAnswer {
+  id         String @id @default(cuid())
+  attemptId  String
+  questionId String
+  selectedId String
+  isCorrect  Boolean
+
+  attempt  PlacementAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question PlacementQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// User progress
+// ---------------------------------------------------------------------------
+
+model AcademyEnrollment {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  enrolledAt DateTime @default(now())
+
+  // Stats — denormalized for fast dashboard rendering
+  totalLessonsCompleted Int     @default(0)
+  totalMinutesWatched   Int     @default(0)
+  currentStreak         Int     @default(0)
+  longestStreak         Int     @default(0)
+  lastActivityAt        DateTime?
+
+  // Active learning path (set by placement or user choice)
+  activePath   Json?   // [{ lessonId, schoolSlug, completed }]
+  currentLessonId String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LessonProgress {
+  id       String      @id @default(cuid())
+  userId   String
+  lessonId String
+  status   LessonStatus @default(NOT_STARTED)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  videoWatchedSeconds Int     @default(0)
+  videoDuration       Int?    // cached from lesson for fast % calc
+  lastQuizScore       Int?    // 0–100
+  actionsCompleted    String[] // IDs of LessonPlatformActions marked done
+
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson AcademyLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([userId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Community — lesson and school-level discussion
+// ---------------------------------------------------------------------------
+
+model DiscussionThread {
+  id       String      @id @default(cuid())
+  scope    ThreadScope
+  lessonId String?
+  schoolId String?
+  title    String
+  isPinned Boolean     @default(false)
+  isLocked Boolean     @default(false)
+  createdAt DateTime   @default(now())
+
+  lesson AcademyLesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  school AcademySchool? @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  posts  DiscussionPost[]
+
+  @@index([lessonId])
+  @@index([schoolId])
+  @@index([scope, createdAt])
+}
+
+model DiscussionPost {
+  id        String   @id @default(cuid())
+  threadId  String
+  userId    String
+  body      String   @db.Text
+  isPinned  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime? // soft delete
+
+  thread  DiscussionThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replies DiscussionReply[]
+  votes   DiscussionVote[]
+
+  @@index([threadId, createdAt])
+  @@index([userId])
+}
+
+model DiscussionReply {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  post  DiscussionPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  votes DiscussionVote[]
+
+  @@index([postId, createdAt])
+}
+
+model DiscussionVote {
+  id     String @id @default(cuid())
+  userId String
+  postId String?
+  replyId String?
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post  DiscussionPost?  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reply DiscussionReply? @relation(fields: [replyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, replyId])
+}
+

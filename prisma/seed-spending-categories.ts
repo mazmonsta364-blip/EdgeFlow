@@ -34,6 +34,7 @@ export const SPENDING_CATEGORIES: CategorySeed[] = [
   { slug: "public-transit", name: "Public Transit", parent: "transportation", isDiscretionary: false, sortOrder: 63 },
   { slug: "rideshare", name: "Rideshare & Taxi", parent: "transportation", isDiscretionary: true, sortOrder: 64 },
   { slug: "parking", name: "Parking & Tolls", parent: "transportation", isDiscretionary: false, sortOrder: 65 },
+  { slug: "cash-withdrawal", name: "Cash Withdrawal", parent: "transfer", isDiscretionary: true, sortOrder: 66 },
   { slug: "debt-payment", name: "Debt Payments", isDiscretionary: false, sortOrder: 70 },
   { slug: "childcare", name: "Childcare", isDiscretionary: false, sortOrder: 80 },
   { slug: "education", name: "Education", isDiscretionary: false, sortOrder: 90 },

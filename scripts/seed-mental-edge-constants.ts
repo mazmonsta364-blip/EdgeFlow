@@ -7,9 +7,9 @@
  * schema, not the older single MentalEdgeScore row from the handoff snippet.
  */
 
-import { prisma } from "../src/lib/db/client";
-import { getOrCreateMentalEdgeProfile } from "../src/lib/mental-edge/profile";
-import { calculateDisciplineScore } from "../src/lib/mental-edge/scoring/discipline-scorer";
+import { prisma } from "../src/lib/db/client.ts";
+import { getOrCreateMentalEdgeProfile } from "../src/lib/mental-edge/profile.ts";
+import { calculateDisciplineScore } from "../src/lib/mental-edge/scoring/discipline-scorer.ts";
 
 async function seedTraderDNA(traderId: string, tradeCount: number) {
   await prisma.traderDNA.upsert({

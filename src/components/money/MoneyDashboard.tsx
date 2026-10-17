@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { FinancialCoachPanel } from "./FinancialCoachPanel";
+import { HealthScorePanel } from "./HealthScorePanel";
 import { ImportWizard } from "./ImportWizard";
 import { RecurringPanel } from "./RecurringPanel";
+import { SpendingTimeline } from "./SpendingTimeline";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
 
 interface Summary {
   period: { start: string; end: string };
@@ -28,13 +31,13 @@ function currentMonth() {
 }
 
 export function MoneyDashboard() {
-  const [range] = useState(currentMonth);
+  const [range, setRange] = useState(currentMonth);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(() => {
     setLoading(true);
-    fetch(`/api/money/summary?start=${range.start}&end=${range.end}`)
+    fetchWithSupabaseAuth(`/api/money/summary?start=${range.start}&end=${range.end}`)
       .then((response) => response.json())
       .then((data) => setSummary(data.error ? null : data))
       .catch(() => setSummary(null))
@@ -75,7 +78,11 @@ export function MoneyDashboard() {
               </div>
             )}
 
-            <FinancialCoachPanel />
+            <SpendingTimeline selectedStart={range.start} selectedEnd={range.end} onSelect={setRange} />
+
+            <HealthScorePanel start={range.start} end={range.end} />
+
+            <FinancialCoachPanel start={range.start} end={range.end} />
 
             <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
               <CategoryPanel summary={summary} />

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Abstract fund mark">
+  <rect width="120" height="120" rx="22" fill="#0A0F1E"/>
+  <circle cx="60" cy="60" r="44" fill="#101827" stroke="#D69A5C" stroke-width="3"/>
+  <path d="M37 77V42h22c14 0 21 7 21 17s-7 18-21 18H37Z" fill="none" stroke="#EEF2FF" stroke-width="6" stroke-linejoin="round"/>
+  <text x="60" y="101" text-anchor="middle" fill="#D69A5C" font-family="Georgia,serif" font-size="17" font-weight="700">72</text>
+</svg>

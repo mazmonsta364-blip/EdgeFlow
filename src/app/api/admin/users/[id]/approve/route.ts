@@ -129,4 +129,3 @@ export async function PATCH(
   });
 }
 
-export const ADMIN_APPROVE = PATCH;

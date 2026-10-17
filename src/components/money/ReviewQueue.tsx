@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
 
 interface ReviewTransaction {
   id: string;
@@ -40,8 +41,8 @@ export function ReviewQueue() {
     setError(null);
     try {
       const [txResponse, catResponse] = await Promise.all([
-        fetch(`/api/money/transactions?needsReview=true${cursor ? `&cursor=${cursor}` : ""}`),
-        categories.length ? Promise.resolve(null) : fetch("/api/money/categories"),
+        fetchWithSupabaseAuth(`/api/money/transactions?needsReview=true${cursor ? `&cursor=${cursor}` : ""}`),
+        categories.length ? Promise.resolve(null) : fetchWithSupabaseAuth("/api/money/categories"),
       ]);
 
       const txPayload = await txResponse.json();
@@ -79,7 +80,7 @@ export function ReviewQueue() {
     setMessage(null);
     setError(null);
     try {
-      const response = await fetch(`/api/money/transactions/${transactionId}/category`, {
+      const response = await fetchWithSupabaseAuth(`/api/money/transactions/${transactionId}/category`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ categoryId }),

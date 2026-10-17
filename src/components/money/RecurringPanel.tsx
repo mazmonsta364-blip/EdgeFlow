@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { OpportunityCard } from "./OpportunityCard";
 import { DEFAULT_ASSUMPTIONS, type Assumptions } from "@/lib/money/opportunity";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
 
 interface RecurringSeries {
   merchantKey: string;
@@ -33,8 +34,8 @@ export function RecurringPanel() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/money/recurring").then((response) => response.json()),
-      fetch("/api/money/assumptions").then((response) => response.json()),
+      fetchWithSupabaseAuth("/api/money/recurring").then((response) => response.json()),
+      fetchWithSupabaseAuth("/api/money/assumptions").then((response) => response.json()),
     ])
       .then(([recurring, assumptionPayload]) => {
         setPayload(recurring);

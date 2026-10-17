@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedUserId } from "@/lib/auth";
 import { SIGNAL_ID_PATTERN } from "@/lib/api/signal-id";
 
-export { SIGNAL_ID_PATTERN };
 
 const EVENT_TYPES = new Set([
   "SIGNAL_CREATED",

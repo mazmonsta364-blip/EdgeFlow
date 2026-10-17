@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 process.env.DISCORD_GUILD_ID = "guild_1";
 process.env.DISCORD_BOT_TOKEN = "bot_token";
@@ -192,6 +192,11 @@ describe("Whop to Discord bridge", () => {
 });
 
 describe("Whop webhook route", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/db/client");
+    vi.doUnmock("@/lib/whop-discord/bridge");
+    vi.resetModules();
+  });
   it("does not process duplicate webhook deliveries twice", async () => {
     vi.resetModules();
     const payload = {
@@ -212,6 +217,7 @@ describe("Whop webhook route", () => {
       .digest("base64");
     const processWhopMembershipEvent = vi.fn();
     const prisma = {
+      whopWebhookEvent: { upsert: vi.fn(async () => ({})) },
       whopWebhookAudit: {
         create: vi.fn(async () => {
           const error: any = new Error("duplicate");

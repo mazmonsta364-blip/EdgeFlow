@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="Ro Khanna illustrated portrait">
+  <rect width="160" height="160" rx="18" fill="#111827"/>
+  <path d="M37 121c10-27 76-27 86 0" fill="none" stroke="#5B8CFF" stroke-width="5" stroke-linecap="round"/>
+  <path d="M52 70c2-29 55-29 57 0 2 25-12 45-28 45S50 95 52 70Z" fill="#0B1020" stroke="#DDE7F5" stroke-width="4"/>
+  <path d="M54 62c12-19 43-22 55 2M64 55c11-7 25-8 35-1" fill="none" stroke="#5B8CFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M67 82h.5M94 82h.5M71 99c7 4 14 4 21 0" fill="none" stroke="#DDE7F5" stroke-width="4" stroke-linecap="round"/>
+  <text x="80" y="145" text-anchor="middle" fill="#DDE7F5" font-family="Georgia,serif" font-size="22" font-weight="700">RK</text>
+</svg>

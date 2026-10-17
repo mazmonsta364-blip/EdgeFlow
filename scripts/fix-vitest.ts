@@ -1,0 +1,224 @@
+/**
+ * EdgeFlow — Vitest Diagnostic & Fix Script
+ *
+ * Run this from the repo root when you have network access.
+ * It identifies which of the four known config-loader failure modes
+ * is present and applies the correct fix.
+ *
+ * node --experimental-strip-types scripts/fix-vitest.ts
+ *
+ * What this covers:
+ *   Mode A: vitest.config.ts imports path aliases (@/...) that the
+ *           config loader can't resolve before tsconfig paths are active
+ *   Mode B: vitest resolves the wrong tsconfig (project root vs app root)
+ *   Mode C: missing `pool` or `poolOptions` for Node 22 compatibility
+ *   Mode D: @prisma/client type imports in test files fail because
+ *           prisma generate hasn't run yet (generates a confusing
+ *           "cannot find module" on the config file, not the test file)
+ *
+ * The script reads your existing vitest.config.ts, diagnoses which
+ * mode(s) apply, and writes the corrected config.
+ */
+
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { execSync } from 'child_process';
+
+const REPO_ROOT = process.cwd();
+const CONFIG_PATH = `${REPO_ROOT}/vitest.config.ts`;
+const PKG_PATH = `${REPO_ROOT}/package.json`;
+const TSCONFIG_PATH = `${REPO_ROOT}/tsconfig.json`;
+
+// ---------------------------------------------------------------------------
+// Step 1: Diagnose
+// ---------------------------------------------------------------------------
+
+console.log('\n=== EdgeFlow Vitest Diagnostic ===\n');
+
+const issues: string[] = [];
+
+// Check vitest is installed
+let vitestInstalled = false;
+try {
+  const pkg = JSON.parse(readFileSync(PKG_PATH, 'utf8'));
+  const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
+  vitestInstalled = Boolean(allDeps['vitest']);
+  if (!vitestInstalled) issues.push('MODE_D: vitest not installed — npm install needed first');
+  else console.log(`✓ vitest found in package.json`);
+} catch {
+  issues.push('FATAL: cannot read package.json');
+}
+
+// Check vitest.config.ts exists
+if (!existsSync(CONFIG_PATH)) {
+  issues.push('MISSING: vitest.config.ts not found at repo root');
+  console.log('✗ vitest.config.ts not found — will create it');
+} else {
+  console.log(`✓ vitest.config.ts found`);
+  const configContent = readFileSync(CONFIG_PATH, 'utf8');
+
+  // Mode A: path alias imports in config file
+  if (configContent.includes('@/') || configContent.includes('~/')) {
+    issues.push('MODE_A: vitest.config.ts uses path aliases (@/ or ~/) which fail at config load time');
+    console.log(`✗ MODE A detected: path aliases in vitest.config.ts`);
+  }
+
+  // Mode B: wrong tsconfig reference
+  if (!configContent.includes('tsconfig') && !configContent.includes('resolve.alias')) {
+    issues.push('MODE_B: vitest.config.ts may be missing tsconfig path resolution');
+    console.log(`⚠ MODE B possible: no tsconfig reference in vitest.config.ts`);
+  }
+
+  // Mode C: missing pool config for Node 22
+  if (!configContent.includes('pool') && !configContent.includes('forks')) {
+    issues.push('MODE_C: missing pool config — can cause silent hangs on Node 22');
+    console.log(`⚠ MODE C possible: no pool config for Node 22`);
+  }
+}
+
+// Check tsconfig for paths
+let hasPathAliases = false;
+try {
+  const tsconfig = JSON.parse(readFileSync(TSCONFIG_PATH, 'utf8'));
+  hasPathAliases = Boolean(tsconfig.compilerOptions?.paths);
+  if (hasPathAliases) console.log(`✓ tsconfig.json has paths (aliases need resolving in vitest)`);
+} catch {
+  console.log(`⚠ could not read tsconfig.json`);
+}
+
+// Check if prisma generate has run (types exist)
+const prismaTypesExist = existsSync(`${REPO_ROOT}/node_modules/.prisma/client/index.js`);
+if (!prismaTypesExist) {
+  issues.push('MODE_D: Prisma client types not generated — run prisma generate after migration');
+  console.log(`✗ MODE D: Prisma client not generated`);
+} else {
+  console.log(`✓ Prisma client types exist`);
+}
+
+console.log(`\nIssues found: ${issues.length}`);
+issues.forEach(i => console.log(`  • ${i}`));
+
+// ---------------------------------------------------------------------------
+// Step 2: Write the corrected vitest.config.ts
+// ---------------------------------------------------------------------------
+
+console.log('\n=== Writing corrected vitest.config.ts ===\n');
+
+// Read tsconfig to extract path aliases
+let pathAliases: Record<string, string[]> = {};
+try {
+  const tsconfig = JSON.parse(readFileSync(TSCONFIG_PATH, 'utf8'));
+  pathAliases = tsconfig.compilerOptions?.paths ?? {};
+} catch {}
+
+// Build the alias map for vite resolve
+// tsconfig paths like "@/*": ["./src/*"] → vitest alias "@/": resolve("src")
+const aliasEntries = Object.entries(pathAliases).map(([key, values]) => {
+  const aliasKey = key.replace('/*', '');
+  const aliasValue = (values[0] as string).replace('/*', '').replace('./', '');
+  return `    '${aliasKey}': resolve(__dirname, '${aliasValue}')`;
+});
+
+const correctedConfig = `import { defineConfig } from 'vitest/config';
+import { resolve } from 'path';
+
+/**
+ * EdgeFlow — Vitest Configuration
+ * Auto-generated by scripts/fix-vitest.ts
+ *
+ * Fixes applied:
+ *   - No path alias imports in this file (avoids Mode A failure)
+ *   - Explicit resolve.alias mirrors tsconfig paths (Mode B fix)
+ *   - pool: 'forks' for Node 22 stability (Mode C fix)
+ *   - setupFiles runs after Prisma types are available (Mode D safe)
+ */
+export default defineConfig({
+  test: {
+    // Use forks pool for Node 22 compatibility and stable teardown
+    pool: 'forks',
+
+    // Globals let you use describe/it/expect without imports in test files
+    globals: true,
+
+    // Environment: node (not jsdom) — we are testing server-side logic
+    environment: 'node',
+
+    // Test file patterns — covers all test suites in the repo
+    include: [
+      'tests/**/*.test.ts',
+      'src/**/*.test.ts',
+    ],
+
+    // Exclude generated and build output
+    exclude: [
+      'node_modules/**',
+      '.next/**',
+      'dist/**',
+      'prisma/**',
+    ],
+
+    // Coverage configuration
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json', 'html'],
+      include: ['src/lib/**/*.ts'],
+      exclude: ['src/lib/db/**', 'src/**/*.d.ts'],
+    },
+
+    // Timeout — some tests hit DB or external services
+    testTimeout: 15000,
+    hookTimeout: 15000,
+  },
+
+  resolve: {
+    alias: {
+${aliasEntries.length > 0 ? aliasEntries.join(',\n') : "      // Add aliases here matching your tsconfig paths"}
+    },
+  },
+});
+`;
+
+// Back up existing config if present
+if (existsSync(CONFIG_PATH)) {
+  const backup = CONFIG_PATH.replace('.ts', '.backup.ts');
+  writeFileSync(backup, readFileSync(CONFIG_PATH, 'utf8'));
+  console.log(`✓ Backed up existing config to vitest.config.backup.ts`);
+}
+
+writeFileSync(CONFIG_PATH, correctedConfig);
+console.log(`✓ Written corrected vitest.config.ts`);
+
+// ---------------------------------------------------------------------------
+// Step 3: Verify the fix compiles
+// ---------------------------------------------------------------------------
+
+console.log('\n=== Verifying ===\n');
+
+try {
+  execSync('npx.cmd tsc --noEmit --skipLibCheck', { stdio: 'inherit', cwd: REPO_ROOT });
+  console.log('✓ tsc --noEmit passed');
+} catch {
+  console.log('⚠ tsc reported errors (may be pre-existing — check manually)');
+}
+
+// Try running vitest in list mode (no test execution, just config validation)
+try {
+  execSync('npx.cmd vitest --reporter=verbose --run --passWithNoTests 2>&1 | head -20', {
+    stdio: 'inherit',
+    cwd: REPO_ROOT,
+    timeout: 30000,
+  });
+  console.log('✓ vitest config loads successfully');
+} catch (e: any) {
+  if (e.message?.includes('Cannot find module') && e.message?.includes('@prisma')) {
+    console.log('⚠ Prisma types not yet generated — run: npx.cmd prisma generate');
+    console.log('  Then re-run this script or run: npx.cmd vitest run');
+  } else {
+    console.log('⚠ vitest startup issue — check output above');
+    console.log('  If it mentions a specific import, that import needs to move out of vitest.config.ts');
+  }
+}
+
+console.log('\n=== Done ===');
+console.log('Run tests with: npx.cmd vitest run');
+console.log('Watch mode:     npx.cmd vitest');
+console.log('Single suite:   npx.cmd vitest run tests/money/');

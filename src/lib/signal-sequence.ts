@@ -9,12 +9,10 @@
 //     single global secret)
 // ============================================================
 
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/db/client";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { generateWebhookToken as generateToken, storeWebhookToken } from "./webhook-token-core.mjs";
 
-const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
-const prisma = globalForPrisma.prisma ?? new PrismaClient();
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
 // ─────────────────────────────────────────────────────────────
 // PRISMA SCHEMA ADDITION — append to schema.prisma
@@ -156,10 +154,7 @@ export interface GeneratedToken {
 }
 
 export function generateWebhookToken(): GeneratedToken {
-  // 32 bytes = 256 bits of entropy, hex-encoded
-  const rawToken = `efw_${randomBytes(32).toString("hex")}`;
-  const hashedToken = hashToken(rawToken);
-  return { rawToken, hashedToken };
+  return generateToken();
 }
 
 function hashToken(rawToken: string): string {
@@ -174,21 +169,7 @@ export async function createWebhookTokenForUser(
   userId: string,
   label?: string
 ): Promise<{ rawToken: string; tokenId: string }> {
-  const { rawToken, hashedToken } = generateWebhookToken();
-
-  const record = await prisma.webhookToken.create({
-    data: {
-      userId,
-      token: hashedToken,   // only the HASH is stored
-      label: label ?? "Pine Script V2",
-      active: true,
-    },
-  });
-
-  // rawToken is returned ONCE — caller must show it to the user
-  // and tell them to paste it into their Pine Script alert message.
-  // It cannot be retrieved again after this.
-  return { rawToken, tokenId: record.id };
+  return storeWebhookToken(prisma, userId, label ?? "Pine Script V2");
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ const SLUGS = [
   "transfer", "coffee", "gas", "streaming", "subscriptions", "groceries",
   "shopping", "restaurants", "fast-food", "rideshare", "fitness",
   "tax-reserve", "paycheck", "delivery", "healthcare", "electronics",
+  "rent", "credit-card-payment", "debt-payment", "cash-withdrawal",
 ];
 
 const categoryIdBySlug = new Map(SLUGS.map((slug) => [slug, `cat_${slug}`]));
@@ -24,6 +25,10 @@ describe("rules", () => {
     expect(matchMerchantRule("blue bottle coffee")?.slug).toBe("coffee");
     expect(matchMerchantRule("shell oil")?.slug).toBe("gas");
     expect(matchMerchantRule("netflix com")?.slug).toBe("streaming");
+    expect(matchMerchantRule("electronic withdrawal to rancho san joaqu")?.slug).toBe("rent");
+    expect(matchMerchantRule("electronic withdrawal to capital one")?.slug).toBe("credit-card-payment");
+    expect(matchMerchantRule("electronic withdrawal to affirm com payme")?.slug).toBe("debt-payment");
+    expect(matchMerchantRule("atm withdrawal bank westpark")?.slug).toBe("cash-withdrawal");
     expect(matchMerchantRule("some unknown deli")).toBeNull();
     expect(knownSlugs().has("coffee")).toBe(true);
   });

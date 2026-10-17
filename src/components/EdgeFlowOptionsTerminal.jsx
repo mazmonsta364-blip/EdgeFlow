@@ -7,7 +7,10 @@ import {
   usePostTradeCheckIn,
 } from "@/components/mental-edge/options-terminal-checkin";
 import { TradeImpactPanel } from "@/components/tax/TradeImpactPanel";
+import { TradeReplayPanel } from "@/components/terminal/TradeReplayPanel";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
+import PaperPositionMonitor from "./PaperPositionMonitor";
 
 // ─────────────────────────────────────────────────────────────
 // DESIGN TOKENS — Blue-steel terminal palette
@@ -51,6 +54,8 @@ const STAGES = [
 // ─────────────────────────────────────────────────────────────
 const STALE_WARN_MS  = 3 * 60 * 1000;   // 3 min — show amber warning
 const STALE_BLOCK_MS = 8 * 60 * 1000;   // 8 min — show red, block execution
+const REPLAY_ENABLED = process.env.NEXT_PUBLIC_FF_ME_REPLAY === "true";
+const TERMINAL_DEMO_FALLBACK = process.env.NEXT_PUBLIC_TERMINAL_USE_MOCKS === "true";
 
 // ─────────────────────────────────────────────────────────────
 // FIX 1 — DATA ADAPTER HOOKS
@@ -127,65 +132,219 @@ const _MOCK_COACH = {
   },
 };
 
+function permissionFromAlignment(score) {
+  if (score >= 85) return "FULL_SIZE";
+  if (score >= 72) return "ALLOWED";
+  if (score >= 58) return "REDUCED_SIZE";
+  if (score >= 45) return "CAUTION";
+  return "BLOCKED";
+}
+
+function riskFromPermission(permission) {
+  switch (permission) {
+    case "FULL_SIZE": return 1;
+    case "ALLOWED": return 0.85;
+    case "REDUCED_SIZE": return 0.55;
+    case "CAUTION": return 0.25;
+    default: return 0;
+  }
+}
+
+function normalizeSignal(signal) {
+  const alignmentScore = Number(signal.alignmentScore ?? signal.score ?? 0);
+  const permission = signal.alignment?.permission ?? permissionFromAlignment(alignmentScore);
+  return {
+    ...signal,
+    signalType: String(signal.signalType ?? "CALL").toUpperCase(),
+    score: Number(signal.score ?? 0),
+    grade: signal.grade ?? "—",
+    quality: signal.quality ?? signal.grade ?? "LIVE",
+    regime: signal.regime ?? "UNKNOWN",
+    pattern: signal.pattern ?? signal.signalStrategy ?? signal.quality ?? "Live signal",
+    mtfScore: signal.mtfScore ?? "—",
+    volumeMultiplier: Number(signal.volumeMultiplier ?? 0),
+    entry: Number(signal.entry ?? 0),
+    stopLoss: Number(signal.stopLoss ?? 0),
+    tp1: Number(signal.tp1 ?? 0),
+    tp2: Number(signal.tp2 ?? 0),
+    tp3: Number(signal.tp3 ?? 0),
+    alignment: signal.alignment ?? {
+      finalScore: alignmentScore,
+      grade: signal.alignmentGrade ?? signal.grade ?? "—",
+      permission,
+      suggestedRiskPct: Number(signal.suggestedRiskPct ?? riskFromPermission(permission)),
+    },
+    cycleStage: signal.cycleStage ?? signal.regime ?? null,
+    bubbleProbability: signal.bubbleProbability ?? null,
+    createdAt: new Date(signal.createdAt ?? Date.now()),
+    source: "LIVE",
+  };
+}
+
+function normalizeContractRecommendation(rec) {
+  const contract = rec.contract ?? rec;
+  const premium = Number(rec.mid ?? rec.premium ?? ((Number(contract.bid ?? 0) + Number(contract.ask ?? 0)) / 2));
+  const contracts = Number(rec.contracts ?? contract.contracts ?? 1);
+  return {
+    profile: rec.profile ?? rec.tier ?? "BALANCED",
+    symbol: contract.symbol ?? rec.symbol ?? null,
+    strike: Number(contract.strike ?? rec.strike ?? 0),
+    dte: Number(contract.dte ?? rec.dte ?? 0),
+    delta: Number(contract.delta ?? rec.delta ?? 0),
+    premium,
+    contracts,
+    riskAmount: Number(rec.riskAmount ?? Math.round(premium * contracts * 100)),
+    liquidityOk: rec.liquidityOk ?? true,
+    warnings: rec.warnings ?? [],
+  };
+}
+
 /**
  * useOpenSignals — live feed of OPEN signals.
- * Production: swap the mock return for:
- *   const [data, setData] = useState([]);
- *   useEffect(() => {
- *     fetch("/api/signals?status=OPEN&limit=20")
- *       .then(r => r.json())
- *       .then(d => setData(d.signals.map(s => ({
- *         ...s, createdAt: new Date(s.createdAt)
- *       }))));
- *   }, []);
- *   return { signals: data, loading };
  */
 function useOpenSignals() {
-  const [signals, setSignals] = useState(_MOCK_SIGNALS);
+  const [signals, setSignals] = useState([]);
   const [loading, setLoading] = useState(false);
-  // In production: add polling / Supabase realtime subscription here
-  return { signals, loading };
+  const [error, setError] = useState(null);
+  const [source, setSource] = useState("LIVE");
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetchWithSupabaseAuth("/api/signals?limit=20", {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`Signals ${response.status}`);
+      const payload = await response.json();
+      const rows = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.signals) ? payload.signals : [];
+      const liveSignals = rows.map(normalizeSignal);
+      if (!liveSignals.length && TERMINAL_DEMO_FALLBACK) {
+        setSignals(_MOCK_SIGNALS.map(signal => ({ ...signal, source: "DEMO" })));
+        setSource("DEMO");
+      } else {
+        setSignals(liveSignals);
+        setSource("LIVE");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Signals unavailable");
+      if (TERMINAL_DEMO_FALLBACK) {
+        setSignals(_MOCK_SIGNALS.map(signal => ({ ...signal, source: "DEMO" })));
+        setSource("DEMO");
+      } else {
+        setSignals([]);
+        setSource("ERROR");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const id = setInterval(refresh, 30000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  return { signals, loading, error, source, refresh };
 }
 
 /**
  * useSignalContracts — Smart Strike Selector™ tiers for a signal.
- * Production: swap for:
- *   fetch(`/api/signals/${id}/events`) → extract contractRecommendations
  */
-function useSignalContracts(signalId) {
+function useSignalContracts(signal) {
   const [contracts, setContracts] = useState([]);
   const [loading, setLoading]     = useState(false);
+  const [error, setError] = useState(null);
   useEffect(() => {
-    if (!signalId) return;
-    setContracts(_MOCK_CONTRACTS[signalId] ?? []);
-    // Production:
-    // fetch(`/api/signals/${signalId}/events`)
-    //   .then(r => r.json())
-    //   .then(d => setContracts(d.contracts ?? []));
-  }, [signalId]);
-  return { contracts, loading };
+    if (!signal?.id) {
+      setContracts([]);
+      return;
+    }
+
+    const embedded = Array.isArray(signal.contractRecommendations)
+      ? signal.contractRecommendations.map(normalizeContractRecommendation)
+      : [];
+    if (embedded.length) setContracts(embedded);
+
+    if (signal.source === "DEMO") {
+      setContracts(_MOCK_CONTRACTS[signal.id] ?? []);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadSmartStrikes() {
+      setLoading(true);
+      setError(null);
+      try {
+        const direction = String(signal.signalType ?? "CALL").toLowerCase() === "put" ? "put" : "call";
+        const strategyType = signal.signalStrategy ?? "VERTICAL_SPREAD";
+        const response = await fetchWithSupabaseAuth(
+          `/api/strikes/select?ticker=${encodeURIComponent(signal.ticker)}&direction=${direction}&strategyType=${encodeURIComponent(strategyType)}`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) throw new Error(`Smart Strike ${response.status}`);
+        const payload = await response.json();
+        const liveContracts = Array.isArray(payload.recommendations)
+          ? payload.recommendations.map(normalizeContractRecommendation)
+          : [];
+        if (!cancelled && liveContracts.length) setContracts(liveContracts);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Contracts unavailable");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadSmartStrikes();
+    return () => { cancelled = true; };
+  }, [signal?.id, signal?.ticker, signal?.signalType, signal?.signalStrategy, signal?.source]);
+  return { contracts, loading, error };
 }
 
 /**
  * useCoachBrief — AI Coach brief for a signal.
- * Production: swap for:
- *   fetch(`/api/signals/${id}/coach?narrative=true`)
- *     .then(r => r.json())
- *     .then(d => setCoach({ ...d.coach, meta: d.meta }))
  */
 function useCoachBrief(signalId) {
   const [coach,   setCoach]   = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   useEffect(() => {
-    if (!signalId) return;
-    setCoach(_MOCK_COACH[signalId] ?? null);
-    // Production:
-    // setLoading(true);
-    // fetch(`/api/signals/${signalId}/coach?narrative=true`)
-    //   .then(r => r.json())
-    //   .then(d => { setCoach({ ...d.coach, meta: d.meta }); setLoading(false); });
+    if (!signalId) {
+      setCoach(null);
+      return;
+    }
+
+    if (_MOCK_COACH[signalId] && TERMINAL_DEMO_FALLBACK) {
+      setCoach(_MOCK_COACH[signalId]);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadCoach() {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetchWithSupabaseAuth(`/api/signals/${encodeURIComponent(signalId)}/coach?narrative=true`, {
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error(`Coach ${response.status}`);
+        const payload = await response.json();
+        if (!cancelled) setCoach(payload.coach ?? null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Coach unavailable");
+          setCoach(null);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadCoach();
+    return () => { cancelled = true; };
   }, [signalId]);
-  return { coach, loading };
+  return { coach, loading, error };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -286,12 +445,35 @@ const KV = ({k, v, vc}) => (
 // ─────────────────────────────────────────────────────────────
 // PANEL 1 — LIVE SIGNAL FEED
 // ─────────────────────────────────────────────────────────────
-function LiveFeed({signals, selectedId, onSelect}) {
+function LiveFeed({signals, selectedId, onSelect, loading, error, source, onRefresh}) {
   return (
     <div>
-      <div style={{padding:"10px 16px 6px"}}>
+      <div style={{padding:"10px 16px 6px",display:"flex",alignItems:"center",gap:8}}>
         <Label>{signals.length} Open Signals</Label>
+        <Tag label={source === "DEMO" ? "Demo data" : source === "ERROR" ? "Feed offline" : "Live API"} color={source === "ERROR" ? C.red : source === "DEMO" ? C.amber : C.green}/>
+        <button onClick={onRefresh} style={{
+          marginLeft:"auto",padding:"4px 8px",cursor:"pointer",
+          background:C.bg3,border:`1px solid ${C.line2}`,borderRadius:2,
+          fontFamily:MONO,fontSize:9,color:C.cyan,
+          textTransform:"uppercase",letterSpacing:"0.08em",
+        }}>
+          {loading ? "Refreshing..." : "Refresh"}
+        </button>
       </div>
+      {!signals.length && (
+        <div style={{margin:"10px 16px",padding:"18px 16px",
+          background:C.bg2,border:`1px solid ${error ? C.red+"55" : C.line2}`,
+          borderLeft:`3px solid ${error ? C.red : C.cyan}`,borderRadius:3}}>
+          <M size={12} bold color={C.ink}>
+            {loading ? "Checking for live signals..." : error ? "Signal feed needs attention" : "No active live signals right now"}
+          </M>
+          <p style={{fontFamily:SANS,fontSize:12,color:C.dim,lineHeight:1.6,marginTop:8}}>
+            {error
+              ? `The terminal could not load the live signal feed (${error}). Market Movers and Smart Strike can still be tested from their own panels while we tighten this connection.`
+              : "EdgeFlow is connected to the live signal API. When a signal is generated, it will appear here with current strike selection and coach context instead of old demo rows."}
+          </p>
+        </div>
+      )}
       {signals.map((sig, idx) => {
         const ps = PERM[sig.alignment?.permission] ?? PERM.CAUTION;
         const tc = sig.signalType==="CALL"?C.green:C.red;
@@ -310,6 +492,9 @@ function LiveFeed({signals, selectedId, onSelect}) {
               <M size={14} bold color={C.ink}>{sig.ticker}</M>
               <Tag label={sig.signalType} color={tc}/>
               <Tag label={sig.quality}    color={ps.color}/>
+              {sig.source === "LIVE" && <Tag label="LIVE" color={C.green}/>}
+              {sig.source === "DEMO" && <Tag label="DEMO" color={C.amber}/>}
+              {sig.status && <Tag label={sig.status} color={sig.status === "OPEN" ? C.green : C.blue}/>}
               {isBlocked && <Tag label="BLOCKED" color={C.red}/>}
               <M size={9} color={C.faint} s={{marginLeft:"auto"}}>{elapsedStr(sig.createdAt)}</M>
             </div>
@@ -479,6 +664,28 @@ function SignalDetail({signal, contracts, onProceed}) {
           {isBlocked ? "🚫 Trade Blocked — Do Not Enter" :
            isStaleBlocked ? "⚠️ Signal Too Old — Revalidate First" :
            "Proceed to Execution Prep →"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NoSignalSelected({ onBack }) {
+  return (
+    <div style={{padding:"28px 24px"}}>
+      <div style={{maxWidth:520,margin:"0 auto",padding:"24px",
+        background:C.bg2,border:`1px solid ${C.line2}`,borderLeft:`3px solid ${C.cyan}`,
+        borderRadius:4}}>
+        <M size={14} bold color={C.ink}>No live signal selected</M>
+        <p style={{fontFamily:SANS,fontSize:13,color:C.dim,lineHeight:1.7,marginTop:10}}>
+          The terminal is now waiting on the real signal feed instead of showing stale demo signals.
+          Open the feed, refresh it, or generate a new signal before moving into execution prep.
+        </p>
+        <button onClick={onBack} style={{marginTop:16,padding:"9px 12px",
+          background:C.cyanDim,border:`1px solid ${C.cyan}55`,borderRadius:3,
+          cursor:"pointer",fontFamily:MONO,fontSize:10,color:C.cyan,
+          textTransform:"uppercase",letterSpacing:"0.08em"}}>
+          Back to Live Feed
         </button>
       </div>
     </div>
@@ -661,13 +868,13 @@ function ExecutionPrep({signal, contracts, onExecuted}) {
 // ─────────────────────────────────────────────────────────────
 // PANEL 4 — POST-TRADE LOOP (unchanged from previous build)
 // ─────────────────────────────────────────────────────────────
-function PostTrade({signal, onComplete}) {
+function PostTrade({signal, onComplete, tradeExecutionId}) {
   const [step, setStep] = useState("outcome");
   const [outcome, setOutcome] = useState(null);
   const [j, setJ] = useState({plan:null, size:null, tp1:null, mistakes:[]});
 
   const mistakes = ["Chased entry","Moved stop","Exited early","Oversized","Ignored plan","Emotional"];
-  const steps = ["outcome","journal","debrief","done"];
+  const steps = REPLAY_ENABLED ? ["outcome","journal","debrief","replay","done"] : ["outcome","journal","debrief","done"];
   const stepIdx = steps.indexOf(step);
 
   const scores = {
@@ -792,6 +999,31 @@ function PostTrade({signal, onComplete}) {
               );
             })}
           </div>
+          <button onClick={()=>setStep(REPLAY_ENABLED ? "replay" : "done")} style={{
+            width:"100%",padding:"9px 0",cursor:"pointer",
+            background:C.green+"18",border:`1px solid ${C.green}50`,borderRadius:3,
+            fontFamily:MONO,fontSize:10,color:C.green,letterSpacing:"0.08em",textTransform:"uppercase",
+          }}>{REPLAY_ENABLED ? "Continue to Trade Replay →" : "Save & Close Loop ✓"}</button>
+        </div>
+      )}
+
+      {step==="replay" && (
+        <div style={{padding:"16px 18px"}}>
+          <Label>Trade Replay</Label>
+          {tradeExecutionId ? (
+            <div style={{border:`1px solid ${C.line}`,borderRadius:4,overflow:"hidden",background:C.bg1}}>
+              <TradeReplayPanel tradeId={tradeExecutionId} onClose={()=>setStep("done")} />
+            </div>
+          ) : (
+            <div style={{padding:"18px",background:C.bg3,border:`1px solid ${C.amber}35`,borderLeft:`3px solid ${C.amber}`,marginBottom:14}}>
+              <M size={10} color={C.amber} s={{display:"block",textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:8}}>
+                Replay waits for a real closed trade
+              </M>
+              <p style={{fontFamily:SANS,fontSize:12,color:C.dim,lineHeight:1.7}}>
+                This post-trade loop is running without a saved execution ID. When a paper or broker trade closes through the real execution flow, EdgeFlow will open the replay with the trade context, market snapshot, journal, and coach debrief.
+              </p>
+            </div>
+          )}
           <button onClick={()=>setStep("done")} style={{
             width:"100%",padding:"9px 0",cursor:"pointer",
             background:C.green+"18",border:`1px solid ${C.green}50`,borderRadius:3,
@@ -1008,7 +1240,7 @@ function MobilePipelineStrip({stage, completed}) {
 //        BrokerConnectionUI + EdgeFlowAICoachPanel
 // ─────────────────────────────────────────────────────────────
 export default function EdgeFlowOptionsTerminal() {
-  const [selectedId,      setSelectedId]      = useState(_MOCK_SIGNALS[0].id);
+  const [selectedId,      setSelectedId]      = useState(null);
   const [stage,           setStage]           = useState("feed");
   const [completed,       setCompleted]       = useState([]);
   const [execMode,        setExecMode]        = useState("PAPER");
@@ -1037,31 +1269,33 @@ export default function EdgeFlowOptionsTerminal() {
   // In production, replace "SPY" with the actual ticker of the
   // signal currently selected in the terminal:
   //   const symbols = signal ? [signal.ticker] : ["SPY"];
-  const { quotes: terminalQuotes, streamStatus } = useLiveQuotes(["SPY"]);
+  const { signals, loading: signalsLoading, error: signalsError, source: signalsSource, refresh: refreshSignals } = useOpenSignals();
+  const selectedSignal = signals.find(s=>s.id===selectedId) ?? signals[0] ?? null;
+  const quoteSymbol = selectedSignal?.ticker ?? "SPY";
+  const { quotes: terminalQuotes, streamStatus } = useLiveQuotes([quoteSymbol]);
 
-  // Live price: from stream if available, otherwise keep last API value
-  const [lastKnownPrice, setLastKnownPrice] = useState(542.50);
-  const livePrice = (terminalQuotes["SPY"]?.midPrice ?? 0) > 0
-    ? terminalQuotes["SPY"].midPrice
-    : lastKnownPrice;
-
-  // Mock price fallback — only runs when stream is offline
-  // so the top bar always shows a number even without a connection
+  // Live price: from stream if available, otherwise show an explicit dash.
+  // No random fallback here — stale-looking terminal data erodes trust.
+  const [lastKnownPrice, setLastKnownPrice] = useState(null);
+  const streamedPrice = terminalQuotes[quoteSymbol]?.midPrice ?? 0;
+  const livePrice = streamedPrice > 0 ? streamedPrice : lastKnownPrice;
   useEffect(() => {
-    if (streamStatus === "live") return; // stream handles price
-    const id = setInterval(() => {
-      setLastKnownPrice(p => +(p + (Math.random() - 0.5) * 0.12).toFixed(2));
-    }, 2800);
-    return () => clearInterval(id);
-  }, [streamStatus]);
+    if (streamedPrice > 0) setLastKnownPrice(streamedPrice);
+  }, [streamedPrice]);
 
-  const { signals }   = useOpenSignals();
-  const { contracts } = useSignalContracts(selectedId);
-  const { coach }     = useCoachBrief(selectedId);
-  const signal    = signals.find(s=>s.id===selectedId) ?? signals[0];
+  const signal = selectedSignal;
+  const { contracts } = useSignalContracts(signal);
+  const { coach }     = useCoachBrief(signal?.id);
   const stageData = STAGES.find(s=>s.id===stage);
   const recommendedContract = contracts.find(c=>c.profile===coach?.recommended)
     ?? contracts[1] ?? contracts[0];
+
+  useEffect(() => {
+    if (!selectedId && signals[0]?.id) setSelectedId(signals[0].id);
+    if (selectedId && signals.length && !signals.some(s => s.id === selectedId)) {
+      setSelectedId(signals[0].id);
+    }
+  }, [selectedId, signals]);
 
   useEffect(()=>{
     const check = () => setIsMobile(window.innerWidth < 900);
@@ -1126,28 +1360,29 @@ export default function EdgeFlowOptionsTerminal() {
                 ))}
             </div>
             {feedTab==="signals"
-              ? <LiveFeed signals={signals} selectedId={selectedId} onSelect={onSelectSignal}/>
-              : (
-                <div style={{padding:"12px 14px",textAlign:"center"}}>
-                  <M size={9} color={C.dim} s={{display:"block",textTransform:"uppercase",
-                    letterSpacing:"0.1em",marginBottom:6}}>Paper Position Monitor</M>
-                  <M size={10} color={C.faint}>
-                    {/* Production wire-in:
-                    import PaperPositionMonitor from "./PaperPositionMonitor";
-                    <PaperPositionMonitor onCloseComplete={onPositionAutoClose}/> */}
-                    Wire PaperPositionMonitor here with onCloseComplete={"{onPositionAutoClose}"}
-                  </M>
+              ? <LiveFeed
+                  signals={signals}
+                  selectedId={selectedId}
+                  onSelect={onSelectSignal}
+                  loading={signalsLoading}
+                  error={signalsError}
+                  source={signalsSource}
+                  onRefresh={refreshSignals}
+                />
+              : <div style={{padding:"12px 14px"}}>
+                  <PaperPositionMonitor onCloseComplete={onPositionAutoClose}/>
                 </div>
-              )
             }
           </div>
         );
 
       case "detail":
+        if (!signal) return <NoSignalSelected onBack={()=>setStage("feed")}/>;
         return <SignalDetail signal={signal} contracts={contracts}
           onProceed={()=>advance("execution")}/>;
 
       case "execution":
+        if (!signal) return <NoSignalSelected onBack={()=>setStage("feed")}/>;
         // Mental Edge — pre-trade check-in point 1 of 2.
         // ExecutionConfirmWithCheckIn wraps ExecutionPrep's Submit Order
         // button. When the trader hits submit, it intercepts the click,
@@ -1158,6 +1393,7 @@ export default function EdgeFlowOptionsTerminal() {
         return <ExecutionPrep signal={signal} contracts={contracts} onExecuted={()=>advance("posttrade")} />;
 
       case "posttrade":
+        if (!signal) return <NoSignalSelected onBack={()=>setStage("feed")}/>;
         // Production wire-in:
         // import PaperTradingManager from "./PaperTradingManager";
         // <PaperTradingManager
@@ -1168,7 +1404,7 @@ export default function EdgeFlowOptionsTerminal() {
         //   existingExecutionId={existingExecId}
         //   onComplete={reset}
         // />
-        return <PostTrade signal={signal} onComplete={reset}/>;
+        return <PostTrade signal={signal} tradeExecutionId={existingExecId} onComplete={reset}/>;
 
       default: return null;
     }
@@ -1205,8 +1441,8 @@ export default function EdgeFlowOptionsTerminal() {
 
         <div style={{display:"flex",alignItems:"center",gap:5,padding:"3px 8px",
           background:C.bg2,border:`1px solid ${C.line2}`,borderRadius:2,flexShrink:0}}>
-          <M size={9} color={C.dim}>SPY</M>
-          <M size={11} bold color={C.ink}>{livePrice.toFixed(2)}</M>
+          <M size={9} color={C.dim}>{quoteSymbol}</M>
+          <M size={11} bold color={livePrice ? C.ink : C.faint}>{livePrice ? livePrice.toFixed(2) : "—"}</M>
           {/* Phase 9.8: stream status dot — green=live, amber=stale/connecting, red=error */}
           <div style={{width:4,height:4,borderRadius:"50%",
             background:streamStatus==="live"?C.green:streamStatus==="stale"?C.amber:C.dim,

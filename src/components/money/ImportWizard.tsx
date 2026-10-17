@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
 
 interface Account {
   id: string;
@@ -32,7 +33,7 @@ export function ImportWizard({ onImported }: { onImported?: () => void }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/money/accounts")
+    fetchWithSupabaseAuth("/api/money/accounts")
       .then((response) => response.json())
       .then((data) => {
         const next = data.accounts ?? [];
@@ -49,7 +50,7 @@ export function ImportWizard({ onImported }: { onImported?: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch("/api/money/accounts", {
+      const response = await fetchWithSupabaseAuth("/api/money/accounts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: accountName, type: "CHECKING" }),
@@ -74,7 +75,7 @@ export function ImportWizard({ onImported }: { onImported?: () => void }) {
       const body = new FormData();
       body.set("file", file);
       body.set("accountId", accountId);
-      const response = await fetch("/api/money/import", { method: "POST", body });
+      const response = await fetchWithSupabaseAuth("/api/money/import", { method: "POST", body });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Could not read file.");
       setHeaders(data.headers ?? []);
@@ -98,7 +99,7 @@ export function ImportWizard({ onImported }: { onImported?: () => void }) {
       body.set("mapping", JSON.stringify(mapping));
       body.set("dryRun", String(dryRun));
       body.set("disableAi", "true");
-      const response = await fetch("/api/money/import", { method: "POST", body });
+      const response = await fetchWithSupabaseAuth("/api/money/import", { method: "POST", body });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Import failed.");
       setResult(data);
@@ -158,6 +159,28 @@ export function ImportWizard({ onImported }: { onImported?: () => void }) {
             <MiniStat label="Duplicates" value={result.skippedDuplicates} />
             <MiniStat label="Errors" value={result.errors?.length ?? 0} />
           </div>
+          {result.errors?.length > 0 && (
+            <div className="rounded-lg border border-amber-900/50 bg-amber-950/25 p-3">
+              <div className="text-xs font-medium uppercase tracking-wide text-amber-200">
+                First rejected rows
+              </div>
+              <ul className="mt-2 space-y-1.5 text-xs text-amber-100">
+                {result.errors.slice(0, 8).map((item: { rowNumber: number; field: string; message: string; raw?: string }, index: number) => (
+                  <li key={`${item.rowNumber}-${item.field}-${index}`}>
+                    Row {item.rowNumber}, {item.field}: {item.message}
+                    {item.raw ? ` (${item.raw})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setStep("mapping")}
+            className="rounded-lg border border-neutral-700 px-4 py-2 text-sm font-medium text-neutral-200"
+          >
+            Back to column mapping
+          </button>
           <Button onClick={() => runImport(false)} disabled={busy || !result.imported}>Import {result.imported} transactions</Button>
         </div>
       )}

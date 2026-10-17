@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-release/
 /out/
 
 # production
@@ -44,6 +45,10 @@ next-env.d.ts
 
 # local cache and development logs
 .npm-cache/
+*.log
+logs/
+# Private statement exports
+*.csv
 edgeflow-dev-server.log
 edgeflow-dev-server.err.log
 

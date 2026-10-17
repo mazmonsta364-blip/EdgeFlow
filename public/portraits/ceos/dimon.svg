@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 160" role="img" aria-label="Illustrated executive portrait">
+  <rect width="220" height="160" fill="#0A0F1E"/>
+  <path d="M29 139c12-36 39-55 81-55s69 19 81 55" fill="#101827" stroke="#C9A84C" stroke-width="3"/>
+  <path d="M69 73c3-32 20-49 41-49s38 17 41 49c-5 25-19 38-41 38S74 98 69 73Z" fill="#111827" stroke="#B0C0D8" stroke-width="3"/>
+  <path d="M78 57c19-20 45-20 64 0M85 84c15 8 35 8 50 0" fill="none" stroke="#C9A84C" stroke-width="4" stroke-linecap="round"/>
+  <text x="110" y="149" text-anchor="middle" fill="#EEF2FF" font-family="Georgia,serif" font-size="26" font-weight="700">JD</text>
+</svg>

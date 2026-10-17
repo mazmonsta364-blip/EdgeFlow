@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { fetchWithSupabaseAuth } from "@/lib/supabase/auth-fetch";
 
 type Severity = "INFO" | "NOTABLE" | "ATTENTION";
 
@@ -45,7 +46,7 @@ export function FinancialCoachPanel({ start, end }: { start?: string; end?: stri
     setError(null);
     try {
       const params = start && end ? `?start=${start}&end=${end}` : "";
-      const response = await fetch(`/api/money/coach${params}`);
+      const response = await fetchWithSupabaseAuth(`/api/money/coach${params}`);
       if (!response.ok) throw new Error("Could not load your summary.");
       setData(await response.json());
     } catch (err) {

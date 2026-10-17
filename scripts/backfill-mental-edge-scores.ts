@@ -5,10 +5,10 @@
  * scores for traders who already have executions or Mental Edge profiles.
  */
 
-import { prisma } from "../src/lib/db/client";
-import { recalculateDisciplineScoreForUser } from "../src/lib/mental-edge/scoring/discipline-scorer";
-import { calculateBehavioralHealthScore } from "../src/lib/mental-edge/scoring/behavioral-health-scorer";
-import { detectTilt } from "../src/lib/mental-edge/scoring/tilt-detector";
+import { prisma } from "../src/lib/db/client.ts";
+import { recalculateDisciplineScoreForUser } from "../src/lib/mental-edge/scoring/discipline-scorer.ts";
+import { calculateBehavioralHealthScore } from "../src/lib/mental-edge/scoring/behavioral-health-scorer.ts";
+import { detectTilt } from "../src/lib/mental-edge/scoring/tilt-detector.ts";
 
 const BATCH_SIZE = 50;
 const DELAY_MS = 100;
@@ -29,10 +29,10 @@ async function main() {
     }),
   ]);
 
-  const userIds = [
-    ...new Set([
-      ...profiles.map(profile => profile.userId),
-      ...executionUsers.map(execution => execution.traderId),
+  const userIds: string[] = [
+    ...new Set<string>([
+      ...profiles.map((profile: { userId: string }) => profile.userId),
+      ...executionUsers.map((execution: { traderId: string }) => execution.traderId),
     ]),
   ];
 

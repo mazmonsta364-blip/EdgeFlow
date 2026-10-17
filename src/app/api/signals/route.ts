@@ -12,6 +12,7 @@ function clampPageSize(value: string | null) {
 }
 
 export async function GET(req: NextRequest) {
+  try {
   const userId = await getAuthenticatedUserId(req);
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -20,7 +21,8 @@ export async function GET(req: NextRequest) {
   const { prisma } = await import("@/lib/db/client");
   const searchParams = req.nextUrl.searchParams;
   const take = clampPageSize(searchParams.get("limit"));
-  const page = Math.max(1, Number(searchParams.get("page") ?? 1) || 1);
+  const rawPage = Number(searchParams.get("page") ?? 1);
+  const page = Number.isFinite(rawPage) ? Math.min(1_000_000, Math.max(1, Math.trunc(rawPage))) : 1;
   const skip = (page - 1) * take;
 
   const status = searchParams.get("status")?.toUpperCase();
@@ -45,6 +47,7 @@ export async function GET(req: NextRequest) {
         createdAt: true,
         ticker: true,
         signalType: true,
+        pattern: true,
         score: true,
         grade: true,
         quality: true,
@@ -79,4 +82,9 @@ export async function GET(req: NextRequest) {
       totalPages: Math.ceil(total / take),
     },
   });
+  } catch (error) {
+    const requestId = crypto.randomUUID();
+    console.error("[signals] Query failed", { requestId, error });
+    return NextResponse.json({ error: "Signals temporarily unavailable", requestId }, { status: 503 });
+  }
 }

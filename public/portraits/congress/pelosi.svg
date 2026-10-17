@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-label="Nancy Pelosi illustrated portrait">
+  <rect width="160" height="160" rx="18" fill="#111827"/>
+  <path d="M38 120c8-27 75-27 84 0" fill="none" stroke="#5B8CFF" stroke-width="5" stroke-linecap="round"/>
+  <path d="M52 69c2-29 54-31 58 0 3 27-12 47-29 47S50 96 52 69Z" fill="#0B1020" stroke="#DDE7F5" stroke-width="4"/>
+  <path d="M50 68c13-26 52-27 62 1M57 57c8-13 39-17 48-1" fill="none" stroke="#5B8CFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M65 82h.5M95 82h.5M70 99c8 5 16 5 23 0" fill="none" stroke="#DDE7F5" stroke-width="4" stroke-linecap="round"/>
+  <text x="80" y="145" text-anchor="middle" fill="#DDE7F5" font-family="Georgia,serif" font-size="22" font-weight="700">NP</text>
+</svg>
