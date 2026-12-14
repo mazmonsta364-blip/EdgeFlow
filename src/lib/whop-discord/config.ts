@@ -40,6 +40,7 @@ const aliases: Record<string, EdgeFlowProductName> = {
   "market intelligence": "Market Intelligence",
   "daily intelligence suite": "Daily Intelligence Suite",
   "intelligence bundle": "Intelligence Bundle",
+  "ultimate bundle": "Intelligence Bundle",
 };
 
 function normalize(value: string) {
@@ -52,6 +53,7 @@ export function roleForWhopProduct(productTitle: string, productId?: string): Pr
     [process.env.WHOP_PRODUCT_MARKET_INTELLIGENCE_ID, "Market Intelligence"],
     [process.env.WHOP_PRODUCT_DAILY_INTELLIGENCE_SUITE_ID, "Daily Intelligence Suite"],
     [process.env.WHOP_PRODUCT_INTELLIGENCE_BUNDLE_ID, "Intelligence Bundle"],
+    [process.env.WHOP_PRODUCT_ULTIMATE_BUNDLE_ID, "Intelligence Bundle"],
   ];
 
   const matchedById = envIdMap.find(([configuredId]) => configuredId && productId === configuredId);

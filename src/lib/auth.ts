@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { env, hasSupabaseServerEnv } from "@/lib/env";
 
@@ -125,6 +126,38 @@ export async function getAuthenticatedUser(req: NextRequest): Promise<SupabaseUs
 export async function getAuthenticatedUserId(req: NextRequest): Promise<string | null> {
   const user = await getAuthenticatedUser(req);
   return user?.id ?? await getOrCreateLocalDevUserId();
+}
+
+export async function getServerAuthenticatedUser(): Promise<SupabaseUser | null> {
+  if (!hasSupabaseServerEnv()) return null;
+
+  const cookieStore = await cookies();
+  const supabase = createServerClient(
+    env.NEXT_PUBLIC_SUPABASE_URL!,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          try {
+            cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+          } catch {
+            // Server components can read auth cookies but cannot always write refresh cookies.
+          }
+        },
+      },
+    },
+  );
+
+  try {
+    const result = await supabase.auth.getUser();
+    return result.data.user ?? null;
+  } catch (error) {
+    console.error("[auth] Server Supabase user lookup failed", error);
+    return null;
+  }
 }
 
 export async function requireAuthenticatedUserId(req: NextRequest): Promise<string> {

@@ -43,6 +43,7 @@ const envSchema = z.object({
   WHOP_API_BASE_URL: z.url().default("https://api.whop.com/api/v5"),
   WHOP_COMPANY_ID: z.string().optional(),
   WHOP_WEBHOOK_SECRET: z.string().optional(),
+  WHOP_PRODUCT_ULTIMATE_BUNDLE_ID: z.string().optional(),
   WHOP_RECONCILIATION_LOOKBACK_DAYS: numberString,
   DISCORD_BOT_TOKEN: z.string().optional(),
   DISCORD_CLIENT_ID: z.string().optional(),

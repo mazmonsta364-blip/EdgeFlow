@@ -81,6 +81,7 @@ Copy `.env.example` to `.env` and fill values before running migrations or wirin
 - `WHOP_PRODUCT_MARKET_INTELLIGENCE_ID`: Optional exact Whop product ID for Market Intelligence.
 - `WHOP_PRODUCT_DAILY_INTELLIGENCE_SUITE_ID`: Optional exact Whop product ID for Daily Intelligence Suite.
 - `WHOP_PRODUCT_INTELLIGENCE_BUNDLE_ID`: Optional exact Whop product ID for Intelligence Bundle.
+- `WHOP_PRODUCT_ULTIMATE_BUNDLE_ID`: Optional exact Whop product ID for Ultimate Bundle. Trade Check treats this Bundle as including Daily access.
 - `DISCORD_BOT_TOKEN`: Discord bot token used only for role management.
 - `DISCORD_CLIENT_ID`: Discord application client ID for account linking.
 - `DISCORD_CLIENT_SECRET`: Discord application client secret for account linking.

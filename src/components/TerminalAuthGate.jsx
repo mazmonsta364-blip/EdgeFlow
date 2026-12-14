@@ -12,6 +12,8 @@ export default function TerminalAuthGate({ children }) {
   const [password, setPassword] = useState("");
   const [session, setSession] = useState(null);
   const [devMode, setDevMode] = useState(false);
+  const [access, setAccess] = useState(null);
+  const [accessLoading, setAccessLoading] = useState(false);
   const [message, setMessage] = useState("Checking session");
   const [loading, setLoading] = useState(true);
 
@@ -27,15 +29,32 @@ export default function TerminalAuthGate({ children }) {
     }
   }
 
+  async function checkTradeCheckAccess(nextSession) {
+    setAccessLoading(true);
+    const headers = nextSession?.access_token
+      ? { Authorization: `Bearer ${nextSession.access_token}` }
+      : {};
+    const response = await fetch("/api/access/trade-check", { headers, cache: "no-store" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok && response.status !== 403) {
+      throw new Error(payload?.error ?? "Could not verify Whop access");
+    }
+    setAccess(payload);
+    setAccessLoading(false);
+    return payload;
+  }
+
   useEffect(() => {
     const localDevFromRedirect = process.env.NODE_ENV !== "production" && new URLSearchParams(window.location.search).get("local_dev") === "1";
     if (localDevFromRedirect) {
       window.localStorage.setItem(LOCAL_DEV_MODE_KEY, "true");
+      setAccess({ allowed: true, reason: "local_dev" });
       window.history.replaceState({}, "", window.location.pathname);
     }
 
     if (process.env.NODE_ENV !== "production" && window.localStorage.getItem(LOCAL_DEV_MODE_KEY) === "true") {
       setDevMode(true);
+      setAccess({ allowed: true, reason: "local_dev" });
       setMessage("Using local development mode");
       setLoading(false);
       return;
@@ -55,11 +74,15 @@ export default function TerminalAuthGate({ children }) {
       if (data.session) {
         try {
           await syncUser();
-          setMessage("Signed in");
+          const accessResult = await checkTradeCheckAccess(data.session);
+          setMessage(accessResult.allowed ? "Signed in · Whop access verified" : "Whop membership required");
         } catch (error) {
-          setMessage(error.message);
+          setAccess(null);
+          setAccessLoading(false);
+          setMessage(error.message ?? "Could not verify Whop access");
         }
       } else {
+        setAccess(null);
         setMessage("Sign in to run the terminal");
       }
       setLoading(false);
@@ -70,11 +93,15 @@ export default function TerminalAuthGate({ children }) {
       if (nextSession) {
         try {
           await syncUser();
-          setMessage("Signed in");
+          const accessResult = await checkTradeCheckAccess(nextSession);
+          setMessage(accessResult.allowed ? "Signed in · Whop access verified" : "Whop membership required");
         } catch (error) {
-          setMessage(error.message);
+          setAccess(null);
+          setAccessLoading(false);
+          setMessage(error.message ?? "Could not verify Whop access");
         }
       } else {
+        setAccess(null);
         setMessage("Signed out");
       }
       setLoading(false);
@@ -115,10 +142,11 @@ export default function TerminalAuthGate({ children }) {
     if (!supabase) return;
     setLoading(true);
     await supabase.auth.signOut();
+    setAccess(null);
     setLoading(false);
   }
 
-  if (session || devMode) {
+  if (devMode || (session && access?.allowed)) {
     return (
       <div>
         <div className="border-b border-slate-300 bg-white px-4 py-2">
@@ -137,6 +165,34 @@ export default function TerminalAuthGate({ children }) {
         </div>
         {children}
       </div>
+    );
+  }
+
+  if (session && accessLoading) {
+    return (
+      <main className="min-h-screen bg-slate-100 px-4 py-8 text-slate-950">
+        <div className="mx-auto max-w-md">
+          <Panel title="Checking Whop access" eyebrow="Trade Check" action={<StatusPill value="checking" />}>
+            <p className="text-sm text-slate-600">Your signed-in account is being checked against its current Whop membership.</p>
+          </Panel>
+        </div>
+      </main>
+    );
+  }
+
+  if (session && access && !access.allowed) {
+    return (
+      <main className="min-h-screen bg-slate-100 px-4 py-8 text-slate-950">
+        <div className="mx-auto max-w-md">
+          <Panel title="Whop membership required" eyebrow="Trade Check" action={<StatusPill value="access required" />}>
+            <p className="text-sm text-slate-600">
+              Trade Check is available to active Daily Intelligence Suite and Ultimate Bundle members. If you just purchased,
+              wait for the Whop webhook or reconciliation job, then reload this page.
+            </p>
+            <p className="mt-3 text-xs text-slate-500">Expired, canceled, and past-due memberships outside their grace period are blocked.</p>
+          </Panel>
+        </div>
+      </main>
     );
   }
 

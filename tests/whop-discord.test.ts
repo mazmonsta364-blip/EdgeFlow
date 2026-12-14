@@ -7,6 +7,7 @@ process.env.DISCORD_ROLE_GEX_MEMBER_ID = "role_gex";
 process.env.DISCORD_ROLE_MARKET_INTELLIGENCE_ID = "role_market";
 process.env.DISCORD_ROLE_DAILY_INTELLIGENCE_ID = "role_daily";
 process.env.DISCORD_ROLE_LABS_INTELLIGENCE_BUNDLE_ID = "role_bundle";
+process.env.WHOP_PRODUCT_ULTIMATE_BUNDLE_ID = "prod_ultimate";
 process.env.WHOP_WEBHOOK_SECRET = "whsec_" + Buffer.from("test-secret").toString("base64");
 
 type Membership = {
@@ -134,6 +135,16 @@ describe("Whop to Discord bridge", () => {
     expect(result.roleAction).toBe("grant");
     expect(roleApi.grant).toHaveBeenCalledWith("123456789012345678", "role_gex");
     expect(db.actions[0]).toMatchObject({ action: "GRANT", status: "SUCCEEDED" });
+  });
+
+  it("maps the Ultimate Bundle catalog name to the existing bundle role", async () => {
+    const { roleForWhopProduct } = await import("../src/lib/whop-discord/config");
+
+    expect(roleForWhopProduct("Ultimate Bundle", "prod_ultimate")).toMatchObject({
+      productName: "Intelligence Bundle",
+      roleName: "Labs Intelligence Bundle",
+      roleId: "role_bundle",
+    });
   });
 
   it("revokes the mapped role on deactivation", async () => {
