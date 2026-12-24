@@ -84,6 +84,88 @@ function makeDb(options: { hasDiscord?: boolean; existingMembership?: Membership
 }
 
 describe("Whop webhook signatures", () => {
+  it("accepts Whop's published account.updated fixture with a ws_ secret", async () => {
+    const { verifyWhopWebhookSignature } = await import("../src/lib/whop-discord/signature");
+    const secret = "ws_readme_fixture_only";
+    const webhookId = "msg_xxxxxxxxxxxxxxxxxxxxxxxx";
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const fixture = {
+      account_id: "biz_xxxxxxxxxxxxxx",
+      api_version: "v1",
+      api_version_date: "2026-07-20",
+      data: {},
+      id: webhookId,
+      timestamp: "2025-01-01T00:00:00.000Z",
+      type: "account.updated",
+      previous_attributes: { title: "Webb's Mobile Detailing" },
+    };
+    const rawBody = JSON.stringify(fixture);
+    const signature = createHmac("sha256", Buffer.from(secret, "utf8"))
+      .update(`${webhookId}.${timestamp}.${rawBody}`)
+      .digest("base64");
+
+    const result = verifyWhopWebhookSignature({
+      rawBody,
+      secret,
+      headers: {
+        webhookId,
+        webhookTimestamp: timestamp,
+        webhookSignature: `v1,${signature}`,
+      },
+      originalHeaders: {
+        "webhook-id": webhookId,
+        "webhook-timestamp": timestamp,
+        "webhook-signature": `v1,${signature}`,
+      },
+    });
+
+    expect(result.valid).toBe(true);
+  });
+
+  it("rejects an invalid ws_ signature", async () => {
+    const { verifyWhopWebhookSignature } = await import("../src/lib/whop-discord/signature");
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const result = verifyWhopWebhookSignature({
+      rawBody: JSON.stringify({ type: "account.updated" }),
+      secret: "ws_readme_fixture_only",
+      headers: {
+        webhookId: "msg_invalid",
+        webhookTimestamp: timestamp,
+        webhookSignature: "v1,invalid",
+      },
+      originalHeaders: {
+        "webhook-id": "msg_invalid",
+        "webhook-timestamp": timestamp,
+        "webhook-signature": "v1,invalid",
+      },
+    });
+
+    expect(result.valid).toBe(false);
+    expect(result.reason).toBe("signature_mismatch");
+  });
+
+  it("rejects a stale ws_ timestamp", async () => {
+    const { verifyWhopWebhookSignature } = await import("../src/lib/whop-discord/signature");
+    const staleTimestamp = String(Math.floor(Date.now() / 1000) - 601);
+    const result = verifyWhopWebhookSignature({
+      rawBody: JSON.stringify({ type: "account.updated" }),
+      secret: "ws_readme_fixture_only",
+      headers: {
+        webhookId: "msg_stale",
+        webhookTimestamp: staleTimestamp,
+        webhookSignature: "v1,invalid",
+      },
+      originalHeaders: {
+        "webhook-id": "msg_stale",
+        "webhook-timestamp": staleTimestamp,
+        "webhook-signature": "v1,invalid",
+      },
+    });
+
+    expect(result.valid).toBe(false);
+    expect(result.reason).toBe("stale_webhook_timestamp");
+  });
+
   it("rejects invalid signatures", async () => {
     const { verifyWhopWebhookSignature } = await import("../src/lib/whop-discord/signature");
     const result = verifyWhopWebhookSignature({

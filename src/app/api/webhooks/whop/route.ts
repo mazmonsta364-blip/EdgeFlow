@@ -22,16 +22,18 @@ export async function POST(req: NextRequest) {
   }
 
   const rawBody = await req.text();
+  const originalHeaders = Object.fromEntries(req.headers.entries());
   const headers = {
-    webhookId: req.headers.get("webhook-id"),
-    webhookTimestamp: req.headers.get("webhook-timestamp"),
-    webhookSignature: req.headers.get("webhook-signature"),
+    webhookId: originalHeaders["webhook-id"] ?? null,
+    webhookTimestamp: originalHeaders["webhook-timestamp"] ?? null,
+    webhookSignature: originalHeaders["webhook-signature"] ?? null,
   };
 
   const verified = verifyWhopWebhookSignature({
     rawBody,
     secret: env.WHOP_WEBHOOK_SECRET,
     headers,
+    originalHeaders,
   });
 
   if (!verified.valid) {
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
   const normalized = normalizeWhopWebhookPayload(payload, headers.webhookId!);
   if (!normalized) {
-    return NextResponse.json({ error: "Unsupported Whop webhook payload" }, { status: 400 });
+    return NextResponse.json({ received: true, ignored: true, reason: "unsupported_event" });
   }
 
   await prisma.whopWebhookEvent.upsert({

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { unwrapWebhook } from "@whop/sdk/helpers";
 
 export type WebhookSignatureHeaders = {
   webhookId: string | null;
@@ -29,9 +30,10 @@ export function verifyWhopWebhookSignature(params: {
   rawBody: string;
   secret: string;
   headers: WebhookSignatureHeaders;
+  originalHeaders?: Record<string, string>;
   now?: Date;
 }) {
-  const { rawBody, secret, headers, now = new Date() } = params;
+  const { rawBody, secret, headers, originalHeaders, now = new Date() } = params;
 
   if (!headers.webhookId || !headers.webhookTimestamp || !headers.webhookSignature) {
     return { valid: false, reason: "missing_standard_webhook_headers" };
@@ -45,6 +47,22 @@ export function verifyWhopWebhookSignature(params: {
   const drift = Math.abs(Math.floor(now.getTime() / 1000) - timestamp);
   if (drift > fiveMinutesInSeconds) {
     return { valid: false, reason: "stale_webhook_timestamp" };
+  }
+
+  if (secret.startsWith("ws_")) {
+    try {
+      unwrapWebhook(rawBody, {
+        headers: originalHeaders ?? {
+          "webhook-id": headers.webhookId,
+          "webhook-timestamp": headers.webhookTimestamp,
+          "webhook-signature": headers.webhookSignature,
+        },
+        key: secret,
+      });
+      return { valid: true as const };
+    } catch {
+      return { valid: false as const, reason: "signature_mismatch" };
+    }
   }
 
   const signedPayload = `${headers.webhookId}.${headers.webhookTimestamp}.${rawBody}`;
