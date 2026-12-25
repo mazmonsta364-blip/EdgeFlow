@@ -101,6 +101,35 @@ describe("Trade Check access route", () => {
     expect(await response.json()).toMatchObject({ allowed: true, reason: "active_daily" });
   });
 
+  it("returns 200 for an active Ultimate Bundle member", async () => {
+    const { GET } = await loadRoute({ id: "user_bundle" }, [
+      membership({ whopProductId: "prod_fixture_bundle", whopProductTitle: "Ultimate Bundle" }),
+    ]);
+    const response = await GET(new Request("http://localhost/api/access/trade-check") as any);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ allowed: true, reason: "active_bundle" });
+  });
+
+  it("returns 403 for a past-due member outside the stored grace period", async () => {
+    const { GET } = await loadRoute({ id: "user_past_due" }, [
+      membership({ status: "PAST_DUE", accessActive: true, graceUntil: new Date("2000-01-01T00:00:00Z") }),
+    ]);
+    const response = await GET(new Request("http://localhost/api/access/trade-check") as any);
+    expect(response.status).toBe(403);
+  });
+
+  it("returns 403 when a different product shares a Daily title", async () => {
+    vi.stubEnv("WHOP_PRODUCT_DAILY_INTELLIGENCE_SUITE_ID", "prod_fixture_daily");
+    try {
+      const { GET } = await loadRoute({ id: "user_unrelated" }, [membership({ whopProductId: "prod_unrelated" })]);
+      const response = await GET(new Request("http://localhost/api/access/trade-check") as any);
+      expect(response.status).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns 403 for an expired member", async () => {
     const { GET } = await loadRoute({ id: "user_expired" }, [membership({ status: "EXPIRED", accessActive: false })]);
     const response = await GET(new Request("http://localhost/api/access/trade-check") as any);

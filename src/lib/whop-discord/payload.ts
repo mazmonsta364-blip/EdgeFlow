@@ -15,6 +15,7 @@ export type NormalizedWhopMembership = {
   eventId: string;
   membershipId: string;
   memberId?: string;
+  variantId?: string;
   whopUserId?: string;
   whopUsername?: string;
   whopUserEmail?: string;
@@ -27,6 +28,15 @@ export type NormalizedWhopMembership = {
   raw: unknown;
 };
 
+export type WhopMembershipCandidate = Omit<NormalizedWhopMembership, "productId" | "productTitle"> & {
+  productId?: string;
+  productTitle?: string;
+};
+
+export function hasWhopProductDetails(value: WhopMembershipCandidate): value is NormalizedWhopMembership {
+  return Boolean(value.productId && value.productTitle);
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -34,7 +44,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 function readString(source: Record<string, unknown>, keys: string[]) {
   for (const key of keys) {
     const value = source[key];
-    if (typeof value === "string" && value.trim()) return value;
+    if (typeof value === "string" && value.trim()) return value.trim();
   }
   return undefined;
 }
@@ -70,33 +80,38 @@ function normalizeStatus(value: string | undefined, eventType: string): WhopMemb
   return "UNKNOWN";
 }
 
-export function normalizeWhopWebhookPayload(payload: unknown, fallbackEventId: string): NormalizedWhopMembership | null {
+export function parseWhopWebhookPayload(payload: unknown, fallbackEventId: string): WhopMembershipCandidate | null {
   const root = asRecord(payload);
   const data = asRecord(root.data ?? root.object ?? root.membership ?? root);
   const membership = asRecord(data.membership ?? data);
   const product = asRecord(membership.product ?? data.product ?? root.product);
-  const user = asRecord(membership.user ?? membership.customer ?? membership.member ?? data.user ?? data.customer);
+  const member = asRecord(membership.member ?? data.member);
+  const user = asRecord(membership.user ?? membership.customer ?? member.user ?? data.user ?? data.customer);
+  const account = asRecord(membership.account ?? data.account);
 
   const eventType = readString(root, ["type", "event", "event_type"]) ?? "unknown";
+  if (!/^(membership\.|invoice\.)/.test(eventType) && eventType !== "payment.succeeded") return null;
   const eventId = readString(root, ["id", "event_id"]) ?? fallbackEventId;
-  const membershipId = readString(membership, ["id", "membership_id", "membershipId"]);
-  const productId = readString(product, ["id", "product_id", "productId"]) ?? readString(membership, ["product_id", "productId"]);
+  const membershipId = readString(membership, ["membership_id", "membershipId", "id"]);
+  const productId = readString(membership, ["product_id", "productId"]) ?? readString(product, ["id", "product_id", "productId"]);
   const productTitle =
     readString(product, ["title", "name"]) ?? readString(membership, ["product_title", "productName", "product_name"]);
 
-  if (!membershipId || !productId || !productTitle) {
-    return null;
-  }
+  if (!membershipId || (!eventType.startsWith("membership.") && !(productId && productTitle))) return null;
 
   return {
     eventType,
     eventId,
     membershipId,
-    memberId: readString(membership, ["member_id", "memberId"]),
-    whopUserId: readString(user, ["id", "user_id", "userId"]) ?? readString(membership, ["user_id", "userId"]),
+    memberId: readString(membership, ["member_id", "memberId"]) ?? readString(member, ["id"]),
+    variantId: readString(membership, ["variant_id", "variantId"]),
+    whopUserId: readString(membership, ["user_id", "userId"])
+      ?? readString(user, ["id", "user_id", "userId"]) ?? readString(member, ["user_id", "userId"]),
     whopUsername: readString(user, ["username", "name"]),
-    whopUserEmail: readString(user, ["email"]),
-    companyId: readString(membership, ["company_id", "companyId"]) ?? readString(data, ["company_id", "companyId"]),
+    whopUserEmail: readString(user, ["email"]) ?? readString(member, ["email"]),
+    companyId: readString(membership, ["company_id", "companyId", "account_id"])
+      ?? readString(data, ["company_id", "companyId", "account_id"])
+      ?? readString(account, ["id"]) ?? readString(root, ["account_id", "company_id"]),
     productId,
     productTitle,
     status: normalizeStatus(readString(membership, ["status", "membership_status", "membershipStatus"]), eventType),
@@ -104,6 +119,12 @@ export function normalizeWhopWebhookPayload(payload: unknown, fallbackEventId: s
     renewalPeriodEnd: readDate(membership, ["renewal_period_end", "current_period_end", "expires_at", "valid_until"]),
     raw: payload,
   };
+}
+
+// Existing reconciliation consumes complete snapshots, not thin webhook events.
+export function normalizeWhopWebhookPayload(payload: unknown, fallbackEventId: string): NormalizedWhopMembership | null {
+  const candidate = parseWhopWebhookPayload(payload, fallbackEventId);
+  return candidate && hasWhopProductDetails(candidate) ? candidate : null;
 }
 
 export function whopAccessShouldBeActive(status: WhopMembershipStatus, graceUntil?: Date) {

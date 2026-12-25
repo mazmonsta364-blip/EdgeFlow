@@ -50,15 +50,16 @@ export type TradeCheckAccessResult = {
 export function productGrantsTradeCheck(productId: string, productTitle: string): TradeCheckProduct | null {
   const normalizedTitle = normalize(productTitle);
   const dailyId = configuredProductId("WHOP_PRODUCT_DAILY_INTELLIGENCE_SUITE_ID");
-  const bundleId = configuredProductId("WHOP_PRODUCT_ULTIMATE_BUNDLE_ID")
-    ?? configuredProductId("WHOP_PRODUCT_INTELLIGENCE_BUNDLE_ID");
+  const bundleIds = ["WHOP_PRODUCT_ULTIMATE_BUNDLE_ID", "WHOP_PRODUCT_INTELLIGENCE_BUNDLE_ID"]
+    .map(configuredProductId).filter(Boolean);
 
-  if (dailyId === productId || normalizedTitle === "daily intelligence suite") return "daily";
-  if (
-    bundleId === productId
-    || normalizedTitle === "ultimate bundle"
-    || normalizedTitle === "intelligence bundle"
-  ) {
+  if (dailyId) {
+    if (dailyId === productId) return "daily";
+  } else if (normalizedTitle === "daily intelligence suite") return "daily";
+
+  if (bundleIds.length) {
+    if (bundleIds.includes(productId)) return "bundle";
+  } else if (["ultimate bundle", "intelligence bundle"].includes(normalizedTitle)) {
     return "bundle";
   }
 

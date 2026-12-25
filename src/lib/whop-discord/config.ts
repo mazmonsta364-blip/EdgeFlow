@@ -56,13 +56,14 @@ export function roleForWhopProduct(productTitle: string, productId?: string): Pr
     [process.env.WHOP_PRODUCT_ULTIMATE_BUNDLE_ID, "Intelligence Bundle"],
   ];
 
-  const matchedById = envIdMap.find(([configuredId]) => configuredId && productId === configuredId);
+  const matchedById = envIdMap.find(([configuredId]) => configuredId?.trim() && productId === configuredId.trim());
   if (matchedById) {
     return productRoles[matchedById[1]];
   }
 
   const canonicalName = aliases[normalize(productTitle)];
-  return canonicalName ? productRoles[canonicalName] : null;
+  if (!canonicalName || envIdMap.some(([configuredId, name]) => configuredId?.trim() && name === canonicalName)) return null;
+  return productRoles[canonicalName];
 }
 
 export function assertDiscordRoleConfig(config: ProductRoleConfig) {

@@ -4,7 +4,8 @@ import { env } from "@/lib/env";
 import { prisma } from "@/lib/db/client";
 import { syncLabsLicenseFromWhop } from "@/lib/labs/licenses";
 import { processWhopMembershipEvent } from "@/lib/whop-discord/bridge";
-import { normalizeWhopWebhookPayload } from "@/lib/whop-discord/payload";
+import { parseWhopWebhookPayload } from "@/lib/whop-discord/payload";
+import { enrichWhopMembership } from "@/lib/whop-discord/whop-api";
 import { verifyWhopWebhookSignature } from "@/lib/whop-discord/signature";
 
 export async function GET() {
@@ -46,45 +47,64 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
   }
-  const normalized = normalizeWhopWebhookPayload(payload, headers.webhookId!);
-  if (!normalized) {
+  const candidate = parseWhopWebhookPayload(payload, headers.webhookId!);
+  if (!candidate) {
+    if (payload && typeof payload === "object" && (payload as { type?: string }).type === "membership.activated") {
+      return NextResponse.json({ received: true, processed: false, reason: "missing_membership_id" }, { status: 422 });
+    }
     return NextResponse.json({ received: true, ignored: true, reason: "unsupported_event" });
   }
 
-  await prisma.whopWebhookEvent.upsert({
-    where: { whopEventId: normalized.eventId },
-    update: { processingStatus: "PENDING" },
-    create: {
-      whopEventId: normalized.eventId,
-      type: normalized.eventType,
-      processingStatus: "PENDING",
-      rawPayload: payload as Prisma.InputJsonValue,
-    },
+  const prior = await prisma.whopWebhookAudit.findUnique({
+    where: { webhookId: candidate.eventId },
+    select: { processingStatus: true },
   });
+  if (prior) {
+    if (prior.processingStatus === "FAILED") {
+      return NextResponse.json({ received: true, processed: false, reason: "previous_processing_failed" }, { status: 503 });
+    }
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+
+  let normalized: Awaited<ReturnType<typeof enrichWhopMembership>>;
+  try {
+    normalized = await enrichWhopMembership(candidate);
+  } catch {
+    // No idempotency claim yet, so the provider can retry this delivery.
+    return NextResponse.json({ received: true, processed: false, reason: "membership_enrichment_unavailable" }, { status: 503 });
+  }
 
   const signatureTimestamp = headers.webhookTimestamp ? new Date(Number(headers.webhookTimestamp) * 1000) : undefined;
-  const audit = await prisma.whopWebhookAudit
-    .create({
-      data: {
-        webhookId: normalized.eventId,
-        eventType: normalized.eventType,
-        whopMembershipId: normalized.membershipId,
-        whopProductId: normalized.productId,
-        signatureTimestamp,
-        processingStatus: "RECEIVED",
-        payload: payload as any,
-      },
-      select: { id: true },
-    })
-    .catch(async (error: unknown) => {
-      if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
-        return null;
-      }
-      throw error;
+  try {
+    await prisma.$transaction(async (tx) => {
+      // The unique audit row is the claim. A concurrent duplicate must not reset the event status.
+      await tx.whopWebhookAudit.create({
+        data: {
+          webhookId: normalized.eventId,
+          eventType: normalized.eventType,
+          whopMembershipId: normalized.membershipId,
+          whopProductId: normalized.productId,
+          signatureTimestamp,
+          processingStatus: "RECEIVED",
+          payload: payload as Prisma.InputJsonValue,
+        },
+      });
+      await tx.whopWebhookEvent.upsert({
+        where: { whopEventId: normalized.eventId },
+        update: { processingStatus: "PENDING" },
+        create: {
+          whopEventId: normalized.eventId,
+          type: normalized.eventType,
+          processingStatus: "PENDING",
+          rawPayload: payload as Prisma.InputJsonValue,
+        },
+      });
     });
-
-  if (!audit) {
-    return NextResponse.json({ received: true, duplicate: true });
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    throw error;
   }
 
   try {
@@ -99,8 +119,15 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
-    const labsFailed = labsResult.status === "rejected";
-    if (labsFailed) throw labsResult.reason;
+    if (labsResult.status === "rejected") throw new Error("labs_license_processing_failed");
+    if (discordResult.status === "rejected") {
+      const audit = await prisma.whopWebhookAudit.findUnique({
+        where: { webhookId: normalized.eventId },
+        select: { processingStatus: true },
+      });
+      // A Discord delivery failure may follow an already committed website entitlement.
+      if (audit?.processingStatus !== "PROCESSED") throw new Error("membership_processing_failed");
+    }
 
     await prisma.whopWebhookEvent.update({
       where: { whopEventId: normalized.eventId },
@@ -109,11 +136,11 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       received: true,
-      discord: discordResult.status === "fulfilled" ? discordResult.value : { processed: false, error: String(discordResult.reason) },
+      discord: discordResult.status === "fulfilled" ? discordResult.value : { processed: false, reason: "discord_role_delivery_failed" },
       labs: labsResult.value,
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+  } catch {
+    const message = "membership_processing_failed";
     await prisma.whopWebhookAudit.update({
       where: { webhookId: normalized.eventId },
       data: {

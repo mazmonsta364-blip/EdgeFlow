@@ -287,59 +287,199 @@ describe("Whop to Discord bridge", () => {
 describe("Whop webhook route", () => {
   afterEach(() => {
     vi.doUnmock("@/lib/db/client");
-    vi.doUnmock("@/lib/whop-discord/bridge");
+    vi.doUnmock("@/lib/whop-discord/discord");
+    vi.doUnmock("@/lib/labs/licenses");
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.resetModules();
   });
-  it("does not process duplicate webhook deliveries twice", async () => {
-    vi.resetModules();
-    const payload = {
-      id: "evt_dup",
+
+  function activation(overrides: Record<string, unknown> = {}) {
+    return {
       type: "membership.activated",
+      id: "msg_fixture_1",
+      account_id: "biz_fixture",
       data: {
-        membership: {
-          id: "mem_dup",
-          status: "active",
-          product: { id: "prod_gex", title: "GEX Intelligence Suite" },
-        },
+        id: "mem_fixture_1",
+        status: "active",
+        member_id: "mber_fixture_1",
+        user_id: "user_fixture_1",
+        variant_id: "plan_fixture_1",
+        product_id: "prod_fixture_daily",
+        current_period_end: "2030-01-01T00:00:00.000Z",
+        expires_at: null,
+        cancel_at_period_end: false,
+        member: { id: "mber_fixture_1", email: "member@example.com" },
+        product: { id: "prod_fixture_daily", title: "EDGEFLOW DAILY INTELLIGENCE SUITE" },
+        ...overrides,
       },
     };
-    const rawBody = JSON.stringify(payload);
+  }
+
+  function signedRequest(payload: ReturnType<typeof activation>, valid = true) {
     const timestamp = String(Math.floor(Date.now() / 1000));
+    const rawBody = JSON.stringify(payload);
     const signature = createHmac("sha256", Buffer.from("test-secret"))
-      .update(`wh_1.${timestamp}.${rawBody}`)
+      .update(`wh_fixture.${timestamp}.${rawBody}`)
       .digest("base64");
-    const processWhopMembershipEvent = vi.fn();
-    const prisma = {
-      whopWebhookEvent: { upsert: vi.fn(async () => ({})) },
-      whopWebhookAudit: {
-        create: vi.fn(async () => {
-          const error: any = new Error("duplicate");
-          error.code = "P2002";
-          throw error;
-        }),
-        update: vi.fn(async () => ({})),
+    return new Request("http://localhost/api/webhooks/whop", {
+      method: "POST",
+      headers: {
+        "webhook-id": "wh_fixture",
+        "webhook-timestamp": timestamp,
+        "webhook-signature": valid ? `v1,${signature}` : "v1,invalid",
       },
-    };
+      body: rawBody,
+    });
+  }
 
-    vi.doMock("@/lib/db/client", () => ({ prisma }));
-    vi.doMock("@/lib/whop-discord/bridge", () => ({ processWhopMembershipEvent }));
+  async function routeFixture(hasDiscord = false) {
+    vi.resetModules();
+    vi.stubEnv("WHOP_API_KEY", "fixture_key_not_live");
+    vi.stubEnv("WHOP_API_BASE_URL", "https://api.whop.example/api/v1");
+    vi.stubEnv("WHOP_PRODUCT_DAILY_INTELLIGENCE_SUITE_ID", "prod_fixture_daily");
+    const db = makeDb({ hasDiscord });
+    const audits = new Map<string, { processingStatus: string }>();
+    db.whopWebhookAudit.findUnique = vi.fn(async ({ where }) => audits.get(where.webhookId) ?? null);
+    db.whopWebhookAudit.create = vi.fn(async ({ data }) => {
+      if (audits.has(data.webhookId)) throw Object.assign(new Error("duplicate"), { code: "P2002" });
+      audits.set(data.webhookId, data);
+      return { id: "audit_fixture" };
+    });
+    db.whopWebhookAudit.update = vi.fn(async ({ where, data }) => {
+      const audit = audits.get(where.webhookId);
+      if (audit) Object.assign(audit, data);
+      return audit;
+    });
+    db.whopWebhookEvent = { upsert: vi.fn(async () => ({})), update: vi.fn(async () => ({})) };
 
+    const grant = vi.fn(async () => ({ ok: true, status: 204 }));
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("unexpected network call"));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.doMock("@/lib/db/client", () => ({ prisma: db }));
+    vi.doMock("@/lib/whop-discord/discord", () => ({ grantDiscordRole: grant, revokeDiscordRole: vi.fn() }));
+    vi.doMock("@/lib/labs/licenses", () => ({
+      syncLabsLicenseFromWhop: vi.fn(async () => ({ synced: false, reason: "unmapped_labs_product" })),
+    }));
     const { POST } = await import("../src/app/api/webhooks/whop/route");
-    const response = await POST(
-      new Request("http://localhost/api/webhooks/whop", {
-        method: "POST",
-        headers: {
-          "webhook-id": "wh_1",
-          "webhook-timestamp": timestamp,
-          "webhook-signature": `v1,${signature}`,
-        },
-        body: rawBody,
-      }) as any,
-    );
+    return {
+      send: (payload = activation(), valid = true) =>
+        POST(signedRequest(payload, valid) as Parameters<typeof POST>[0]),
+      audits, db, grant, fetchMock,
+    };
+  }
+
+  it("parses the direct membership shape even when both product fields are missing", async () => {
+    const { parseWhopWebhookPayload } = await import("../src/lib/whop-discord/payload");
+    expect(parseWhopWebhookPayload(activation({
+      product: null, product_id: null, current_period_end: null, expires_at: "2030-01-01T00:00:00.000Z",
+      cancel_at_period_end: true,
+    }), "fallback")).toMatchObject({
+      eventType: "membership.activated", membershipId: "mem_fixture_1", memberId: "mber_fixture_1",
+      whopUserId: "user_fixture_1", variantId: "plan_fixture_1", status: "ACTIVE",
+      productId: undefined, productTitle: undefined,
+      cancelAtPeriodEnd: true, renewalPeriodEnd: new Date("2030-01-01T00:00:00.000Z"),
+    });
+  });
+
+  it("stores one signed activation entitlement without a Discord user", async () => {
+    const { send, audits, db, grant, fetchMock } = await routeFixture();
+    const response = await send();
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ received: true, duplicate: true });
-    expect(processWhopMembershipEvent).not.toHaveBeenCalled();
+    expect(audits.size).toBe(1);
+    expect(audits.get("msg_fixture_1")).toMatchObject({ processingStatus: "PROCESSED" });
+    expect(db.whopMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(db.whopMembership.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        whopMembershipId: "mem_fixture_1", whopUserEmail: "member@example.com",
+        whopProductId: "prod_fixture_daily", status: "ACTIVE", accessActive: true,
+      }),
+    }));
+    expect(db.actions).toMatchObject([{ action: "SKIP", reason: "missing_discord_user" }]);
+    expect(grant).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("hydrates missing product details and matches buyer email from the verified member record", async () => {
+    const { send, audits, db, fetchMock } = await routeFixture();
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: "mem_fixture_1", member_id: "mber_fixture_1", user_id: "user_fixture_1",
+      product_id: "prod_fixture_daily", product: { title: "EDGEFLOW DAILY INTELLIGENCE SUITE" },
+    })).mockResolvedValueOnce(Response.json({
+      id: "mber_fixture_1", email: "member@example.com", user: { id: "user_fixture_1" },
+    }));
+
+    expect((await send(activation({ product: null, product_id: null, member: null }))).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://api.whop.example/api/v1/memberships/mem_fixture_1");
+    expect(String(fetchMock.mock.calls[1][0])).toBe("https://api.whop.example/api/v1/members/mber_fixture_1");
+    expect(audits.size).toBe(1);
+    expect(db.whopMembership.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        whopUserEmail: "member@example.com", whopProductId: "prod_fixture_daily", accessActive: true,
+      }),
+    }));
+  });
+
+  it("can save a membership if the API key cannot read email", async () => {
+    const { send, db, fetchMock } = await routeFixture();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect((await send(activation({ member: null }))).status).toBe(200);
+    expect(db.whopMembership.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ whopUserEmail: undefined, whopProductId: "prod_fixture_daily" }),
+    }));
+  });
+
+  it("makes a failed enrichment retryable without claiming the event", async () => {
+    const { send, db, audits, fetchMock } = await routeFixture();
+    const payload = activation({ product: null });
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const first = await send(payload);
+    expect(first.status).toBe(503);
+    expect(await first.json()).toMatchObject({ reason: "membership_enrichment_unavailable" });
+    expect(audits.size).toBe(0);
+    expect(db.whopMembership.upsert).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: "mem_fixture_1", product: { id: "prod_fixture_daily", title: "EDGEFLOW DAILY INTELLIGENCE SUITE" },
+    }));
+    expect((await send(payload)).status).toBe(200);
+    expect(db.whopMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(audits.size).toBe(1);
+  });
+
+  it("processes concurrent duplicate deliveries only once, including the role action", async () => {
+    const { send, audits, db, grant } = await routeFixture(true);
+    const replies = await Promise.all([send(), send()]);
+    expect(replies.map((response) => response.status)).toEqual([200, 200]);
+    expect(await Promise.all(replies.map((response) => response.json()))).toContainEqual({
+      received: true, duplicate: true,
+    });
+    expect(audits.size).toBe(1);
+    expect(db.whopWebhookEvent.upsert).toHaveBeenCalledTimes(1);
+    expect(db.whopMembership.upsert).toHaveBeenCalledTimes(1);
+    expect(grant).toHaveBeenCalledTimes(1);
+    expect(db.actions).toHaveLength(1);
+  });
+
+  it("rejects an invalid signature before any API call or write", async () => {
+    const { send, db, fetchMock } = await routeFixture();
+    expect((await send(activation({ product: null }), false)).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.whopWebhookAudit.create).not.toHaveBeenCalled();
+  });
+
+  it("audits an unrelated product as ignored even if its title matches a configured product", async () => {
+    const { send, audits, db, grant } = await routeFixture(true);
+    const response = await send(activation({
+      product_id: "prod_unrelated", product: { id: "prod_unrelated", title: "Daily Intelligence Suite" },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(audits.get("msg_fixture_1")).toMatchObject({ processingStatus: "IGNORED" });
+    expect(db.whopMembership.upsert).not.toHaveBeenCalled();
+    expect(grant).not.toHaveBeenCalled();
   });
 });
 
